@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { AppMenuAction } from '../../src/types/ipc';
 import { IPC_CHANNELS } from '../ipc/channels';
 
-const MENU_ACTIONS = new Set([
+const MENU_ACTIONS = new Set<AppMenuAction>([
   'new-project',
   'open-project',
   'save-project',
@@ -12,7 +13,7 @@ const MENU_ACTIONS = new Set([
   'toggle-playback',
   'go-start',
   'go-end',
-] as const);
+]);
 
 /**
  * Restricted preload bridge.
@@ -23,10 +24,10 @@ const api = {
 
   app: {
     getInfo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_INFO),
-    onMenuAction: (listener: (action: (typeof MENU_ACTIONS extends Set<infer T> ? T : never)) => void) => {
+    onMenuAction: (listener: (action: AppMenuAction) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, action: unknown) => {
-        if (typeof action === 'string' && MENU_ACTIONS.has(action as never)) {
-          listener(action as (typeof MENU_ACTIONS extends Set<infer T> ? T : never));
+        if (typeof action === 'string' && MENU_ACTIONS.has(action as AppMenuAction)) {
+          listener(action as AppMenuAction);
         }
       };
       ipcRenderer.on(IPC_CHANNELS.APP_MENU_ACTION, handler);
