@@ -1,4 +1,3 @@
-import type { } from 'react';
 export type AppMenuAction='new-project'|'open-project'|'save-project'|'save-project-as'|'import-media'|'undo'|'redo'|'toggle-playback'|'go-start'|'go-end';
 export type UpdateState='idle'|'checking'|'available'|'downloading'|'downloaded'|'current'|'error'|'development'|'installing';
 export interface UpdateStatus { readonly state:UpdateState; readonly version?:string; readonly percent?:number; readonly transferred?:number; readonly total?:number; readonly bytesPerSecond?:number; readonly message?:string; readonly checkedAt?:number; }
