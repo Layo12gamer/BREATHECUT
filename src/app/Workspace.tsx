@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
+import { BudgetModal } from '../components/BudgetModal';
 import { NewProjectModal } from '../components/NewProjectModal';
+import { ProjectHub } from '../components/ProjectHub';
 import { RecoveryBanner } from '../components/RecoveryBanner';
+import { SettingsModal } from '../components/SettingsModal';
 import { ToastStack } from '../components/ToastStack';
 import { TopBar } from '../components/TopBar';
 import { computeTimelineDurationTicks } from '../core/timeline/operations';
@@ -9,6 +12,7 @@ import { LeftPanel } from '../panels/LeftPanel';
 import { PreviewMonitor } from '../panels/PreviewMonitor';
 import { TimelinePanel } from '../panels/TimelinePanel';
 import { useEditorStore } from '../stores/editorStore';
+import { usePreferencesStore } from '../stores/preferencesStore';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -17,6 +21,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 export function Workspace() {
+  const currentView = useEditorStore((s) => s.currentView);
   const checkRecovery = useEditorStore((s) => s.checkRecovery);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
@@ -29,12 +34,27 @@ export function Workspace() {
   const stepPlayheadFrames = useEditorStore((s) => s.stepPlayheadFrames);
   const setPlayheadTicks = useEditorStore((s) => s.setPlayheadTicks);
   const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
-  const removeClip = useEditorStore((s) => s.removeClip);
+  const removeSelectedClips = useEditorStore((s) => s.removeSelectedClips);
+  const copySelectedClips = useEditorStore((s) => s.copySelectedClips);
+  const cutSelectedClips = useEditorStore((s) => s.cutSelectedClips);
+  const pasteClipsAtPlayhead = useEditorStore((s) => s.pasteClipsAtPlayhead);
+  const duplicateSelectedClips = useEditorStore((s) => s.duplicateSelectedClips);
+  const splitClipAtPlayhead = useEditorStore((s) => s.splitClipAtPlayhead);
+
+  const pauseOnWindowBlur = usePreferencesStore((s) => s.preferences.pauseOnWindowBlur);
 
   useEffect(() => {
     void checkRecovery();
   }, [checkRecovery]);
 
+  useEffect(() => {
+    if (!pauseOnWindowBlur) return;
+    const onBlur = () => setIsPlaying(false);
+    window.addEventListener('blur', onBlur);
+    return () => window.removeEventListener('blur', onBlur);
+  }, [pauseOnWindowBlur, setIsPlaying]);
+
+  // Preserve Electron native application menu listener
   useEffect(() => {
     const unsubscribe = window.breathecut?.app.onMenuAction((action) => {
       switch (action) {
@@ -113,7 +133,7 @@ export function Workspace() {
         return;
       }
 
-      if (isEditableTarget(e.target)) return;
+      if (isEditableTarget(e.target) || currentView !== 'editor') return;
 
       if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -125,9 +145,34 @@ export function Workspace() {
         redo();
         return;
       }
+      if (mod && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        copySelectedClips();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        cutSelectedClips();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        pasteClipsAtPlayhead();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        duplicateSelectedClips();
+        return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         togglePlayPause();
+        return;
+      }
+      if (e.key.toLowerCase() === 's' && !mod) {
+        e.preventDefault();
+        splitClipAtPlayhead();
         return;
       }
       if (e.key === 'ArrowLeft') {
@@ -154,10 +199,9 @@ export function Workspace() {
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        const selection = useEditorStore.getState().selection;
-        if (selection.kind === 'clip') {
+        if (useEditorStore.getState().selectedClipIds.length > 0) {
           e.preventDefault();
-          removeClip(selection.clipId);
+          removeSelectedClips();
         }
       }
     };
@@ -165,6 +209,7 @@ export function Workspace() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    currentView,
     undo,
     redo,
     saveProject,
@@ -175,11 +220,28 @@ export function Workspace() {
     stepPlayheadFrames,
     setPlayheadTicks,
     setIsPlaying,
-    removeClip,
+    removeSelectedClips,
+    copySelectedClips,
+    cutSelectedClips,
+    pasteClipsAtPlayhead,
+    duplicateSelectedClips,
+    splitClipAtPlayhead,
   ]);
 
+  if (currentView === 'hub') {
+    return (
+      <>
+        <ProjectHub />
+        <NewProjectModal />
+        <SettingsModal />
+        <BudgetModal />
+        <ToastStack />
+      </>
+    );
+  }
+
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0E0F12] text-[#ECEDF0]">
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bc-bg-base)] text-[var(--bc-text-primary)]">
       <TopBar />
       <RecoveryBanner />
 
@@ -191,6 +253,8 @@ export function Workspace() {
 
       <TimelinePanel />
       <NewProjectModal />
+      <SettingsModal />
+      <BudgetModal />
       <ToastStack />
     </div>
   );

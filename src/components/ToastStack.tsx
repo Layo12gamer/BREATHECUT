@@ -17,34 +17,45 @@ export function ToastStack() {
         const isError = note.severity === 'error';
         const isWarn = note.severity === 'warning';
         const Icon = isError ? AlertCircle : isWarn ? AlertTriangle : Info;
-        const borderClass = isError
-          ? 'border-[#8C3A42] bg-[#1F1416]'
-          : isWarn
-            ? 'border-[#73531F] bg-[#1F1A11]'
-            : 'border-[#2C313C] bg-[#181B22]';
-        const iconColor = isError
-          ? 'text-[#F5A3AA]'
-          : isWarn
-            ? 'text-[#E5B567]'
-            : 'text-[#60A5FA]';
 
         return (
           <div
             key={note.id}
-            className={`pointer-events-auto flex items-start gap-2.5 p-3 rounded-md border shadow-xl ${borderClass}`}
+            className="pointer-events-auto flex items-start gap-2.5 p-3 rounded-md border shadow-xl"
+            style={{
+              backgroundColor: isError
+                ? 'var(--bc-danger-bg)'
+                : isWarn
+                  ? 'var(--bc-warn-bg)'
+                  : 'var(--bc-bg-panel)',
+              borderColor: isError
+                ? 'var(--bc-danger-border)'
+                : isWarn
+                  ? 'var(--bc-warn-border)'
+                  : 'var(--bc-border-strong)',
+            }}
           >
-            <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${iconColor}`} />
+            <Icon
+              className="w-4 h-4 shrink-0 mt-0.5"
+              style={{
+                color: isError
+                  ? 'var(--bc-danger-text)'
+                  : isWarn
+                    ? 'var(--bc-warn-text)'
+                    : 'var(--bc-accent)',
+              }}
+            />
             <div className="min-w-0 flex-1">
-              <p className="text-[12.5px] font-medium text-[#ECEDF0] leading-snug">{note.title}</p>
-              <p className="text-[12px] text-[#A1A7B3] leading-snug mt-0.5 break-words">
+              <p className="text-[12.5px] font-medium leading-snug">{note.title}</p>
+              <p className="text-[12px] text-[var(--bc-text-secondary)] leading-snug mt-0.5 break-words">
                 {note.message}
               </p>
             </div>
             <button
               type="button"
               onClick={() => dismiss(note.id)}
-              aria-label="Dismiss message"
-              className="shrink-0 h-5 w-5 flex items-center justify-center rounded text-[#6E7585] hover:text-[#ECEDF0] hover:bg-white/10"
+              aria-label="Cerrar notificación"
+              className="shrink-0 h-5 w-5 flex items-center justify-center rounded text-[var(--bc-text-muted)] hover:text-[var(--bc-text-primary)]"
             >
               <X className="w-3.5 h-3.5" />
             </button>

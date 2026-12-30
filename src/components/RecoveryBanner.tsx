@@ -8,17 +8,20 @@ export function RecoveryBanner() {
 
   if (!draft) return null;
 
-  const formattedTime = new Date(draft.savedAt).toLocaleString();
+  const formattedTime = new Date(draft.savedAt).toLocaleString('es-ES');
 
   return (
-    <div className="shrink-0 flex items-center justify-between gap-4 px-4 py-2 bg-[#1D1A12] border-b border-[#594420] text-[12px]">
-      <div className="flex items-center gap-2 min-w-0 text-[#E5C992]">
-        <span className="font-medium text-[#F2D59B] whitespace-nowrap">
-          Unsaved recovery draft found
-        </span>
-        <span aria-hidden="true" className="text-[#8E7342]">
-          ·
-        </span>
+    <div
+      className="shrink-0 flex items-center justify-between gap-4 px-4 py-2 border-b text-[12px]"
+      style={{
+        backgroundColor: 'var(--bc-warn-bg)',
+        borderColor: 'var(--bc-warn-border)',
+        color: 'var(--bc-warn-text)',
+      }}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="font-medium whitespace-nowrap">Borrador de recuperación disponible</span>
+        <span aria-hidden="true">·</span>
         <span className="truncate">
           {draft.project.metadata.name} ({formattedTime})
         </span>
@@ -28,18 +31,19 @@ export function RecoveryBanner() {
         <button
           type="button"
           onClick={() => void restoreRecovery()}
-          className="flex items-center gap-1.5 h-7 px-2.5 rounded bg-[#3B82F6] text-white hover:bg-[#2563EB] font-medium whitespace-nowrap"
+          className="flex items-center gap-1.5 h-7 px-2.5 rounded text-white font-medium whitespace-nowrap"
+          style={{ backgroundColor: 'var(--bc-accent)' }}
         >
           <RotateCcw className="w-3 h-3" />
-          <span>Recover</span>
+          <span>Recuperar</span>
         </button>
         <button
           type="button"
           onClick={() => void discardRecovery()}
-          className="flex items-center gap-1 h-7 px-2 rounded text-[#A1A7B3] hover:text-[#ECEDF0] hover:bg-[#232730] whitespace-nowrap"
+          className="flex items-center gap-1 h-7 px-2 rounded text-[var(--bc-text-secondary)] hover:bg-[var(--bc-bg-hover)] whitespace-nowrap"
         >
           <Trash2 className="w-3 h-3" />
-          <span>Discard</span>
+          <span>Descartar</span>
         </button>
       </div>
     </div>

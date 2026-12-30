@@ -4,6 +4,7 @@ import {
   Film,
   Pause,
   Play,
+  Repeat,
   SkipBack,
   SkipForward,
   StepBack,
@@ -17,18 +18,24 @@ import { formatTimecode, ticksToSeconds } from '../core/timeline/timebase';
 import { AudioEngine } from '../engines/audio/AudioEngine';
 import { PreviewEngine } from '../engines/preview/PreviewEngine';
 import { useEditorStore } from '../stores/editorStore';
-import type { PreviewBackendKind } from '../types/engines';
+import { usePreferencesStore } from '../stores/preferencesStore';
 
 export function PreviewMonitor() {
   const project = useEditorStore((s) => s.project);
   const playheadTicks = useEditorStore((s) => s.playheadTicks);
   const isPlaying = useEditorStore((s) => s.isPlaying);
   const previewUrls = useEditorStore((s) => s.previewUrls);
+  const viewerZoom = useEditorStore((s) => s.viewerZoom);
 
   const setPlayheadTicks = useEditorStore((s) => s.setPlayheadTicks);
   const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
   const togglePlayPause = useEditorStore((s) => s.togglePlayPause);
   const stepPlayheadFrames = useEditorStore((s) => s.stepPlayheadFrames);
+  const setViewerZoom = useEditorStore((s) => s.setViewerZoom);
+
+  const loopPlayback = usePreferencesStore((s) => s.preferences.loopPlayback);
+  const masterVolume = usePreferencesStore((s) => s.preferences.masterVolume);
+  const updatePrefs = usePreferencesStore((s) => s.updatePreferences);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<PreviewEngine | null>(null);
@@ -37,7 +44,6 @@ export function PreviewMonitor() {
   const mediaElementsRef = useRef<Map<string, HTMLVideoElement | HTMLImageElement>>(new Map());
   const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
 
-  const [backend, setBackend] = useState<PreviewBackendKind>('none');
   const [muted, setMuted] = useState(false);
   const [missingActiveCount, setMissingActiveCount] = useState(0);
   const [mediaRevision, setMediaRevision] = useState(0);
@@ -66,7 +72,6 @@ export function PreviewMonitor() {
   const { width: canvasW, height: canvasH } = project.settings.resolution;
   const aspectStyle = { aspectRatio: `${canvasW} / ${canvasH}` };
 
-  // Initialize PreviewEngine, AudioEngine, and PlaybackClock once.
   useEffect(() => {
     const engine = new PreviewEngine();
     engineRef.current = engine;
@@ -75,7 +80,6 @@ export function PreviewMonitor() {
 
     if (canvasRef.current) {
       engine.attachCanvas(canvasRef.current);
-      setBackend(engine.backend);
     }
 
     const mediaElements = mediaElementsRef.current;
@@ -100,7 +104,6 @@ export function PreviewMonitor() {
     };
   }, []);
 
-  // Maintain pooled HTML media decoder elements only for currently linked readable assets.
   useEffect(() => {
     const visualMap = mediaElementsRef.current;
     const audioMap = audioElementsRef.current;
@@ -152,7 +155,6 @@ export function PreviewMonitor() {
     }
   }, [project.media, previewUrls]);
 
-  // Playback clock sync.
   useEffect(() => {
     const clock = clockRef.current;
     if (!clock) return;
@@ -179,7 +181,15 @@ export function PreviewMonitor() {
       maxTicks: duration,
       frameRate: useEditorStore.getState().project.settings.frameRate,
       onTick: (ticks) => setPlayheadTicks(ticks, false),
-      onEnd: () => setIsPlaying(false),
+      onEnd: () => {
+        if (usePreferencesStore.getState().preferences.loopPlayback) {
+          setPlayheadTicks(0, true);
+          setIsPlaying(false);
+          window.setTimeout(() => setIsPlaying(true), 20);
+        } else {
+          setIsPlaying(false);
+        }
+      },
     });
 
     return () => {
@@ -187,20 +197,36 @@ export function PreviewMonitor() {
     };
   }, [isPlaying, setIsPlaying, setPlayheadTicks]);
 
-  // Sync active media elements to playhead and compose frame via PreviewEngine.
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
 
     audioEngineRef.current?.setMasterMuted(muted);
+    audioEngineRef.current?.setMasterVolume(masterVolume);
     const activeIds = new Set<string>();
 
     for (const item of activeItems) {
       if (!item.sourceMediaId) continue;
       const track = trackMap.get(item.trackId);
       const isItemMuted = muted || Boolean(track?.muted) || item.audio.muted;
+      const localSec = ticksToSeconds(playheadTicks - item.startTicks);
+      const remainingSec = ticksToSeconds(item.startTicks + item.durationTicks - playheadTicks);
       const sourceOffsetSeconds = ticksToSeconds(item.sourceInTicks + (playheadTicks - item.startTicks));
-      const gainLinear = Math.max(0, Math.min(1, Math.pow(10, item.audio.gainDb / 20)));
+
+      let fadeMul = 1;
+      const fadeFx = item.effects.find((fx) => fx.enabled && fx.effectId === 'audio-fade');
+      if (fadeFx) {
+        const fadeIn = Number(fadeFx.parameters.fadeInSec ?? 0);
+        const fadeOut = Number(fadeFx.parameters.fadeOutSec ?? 0);
+        if (fadeIn > 0 && localSec < fadeIn) fadeMul *= Math.max(0, localSec / fadeIn);
+        if (fadeOut > 0 && remainingSec < fadeOut) fadeMul *= Math.max(0, remainingSec / fadeOut);
+      }
+
+      const trackVol = track?.volume ?? 1;
+      const gainLinear = Math.max(
+        0,
+        Math.min(1, Math.pow(10, item.audio.gainDb / 20) * trackVol * masterVolume * fadeMul)
+      );
 
       if (item.type === 'video') {
         activeIds.add(item.sourceMediaId);
@@ -213,16 +239,11 @@ export function PreviewMonitor() {
             try {
               el.currentTime = Math.max(0, sourceOffsetSeconds);
             } catch {
-              // Ignore seek before metadata ready
+              // Ignore seek before ready
             }
           }
-          if (isPlaying && el.paused) {
-            void el.play().catch(() => {
-              // Browser autoplay policies may block unmuted playback prior to user gesture.
-            });
-          } else if (!isPlaying && !el.paused) {
-            el.pause();
-          }
+          if (isPlaying && el.paused) void el.play().catch(() => {});
+          else if (!isPlaying && !el.paused) el.pause();
         }
       } else if (item.type === 'audio') {
         activeIds.add(item.sourceMediaId);
@@ -238,25 +259,17 @@ export function PreviewMonitor() {
               // Ignore
             }
           }
-          if (isPlaying && el.paused) {
-            void el.play().catch(() => {});
-          } else if (!isPlaying && !el.paused) {
-            el.pause();
-          }
+          if (isPlaying && el.paused) void el.play().catch(() => {});
+          else if (!isPlaying && !el.paused) el.pause();
         }
       }
     }
 
-    // Pause inactive media elements.
     mediaElementsRef.current.forEach((el, id) => {
-      if (el instanceof HTMLVideoElement && !activeIds.has(id) && !el.paused) {
-        el.pause();
-      }
+      if (el instanceof HTMLVideoElement && !activeIds.has(id) && !el.paused) el.pause();
     });
     audioElementsRef.current.forEach((el, id) => {
-      if (!activeIds.has(id) && !el.paused) {
-        el.pause();
-      }
+      if (!activeIds.has(id) && !el.paused) el.pause();
     });
 
     const status = engine.renderFrame({
@@ -268,71 +281,61 @@ export function PreviewMonitor() {
       isPlaying,
     });
     setMissingActiveCount(status.missingClipCount);
-  }, [project, playheadTicks, isPlaying, muted, activeItems, mediaMap, trackMap, mediaRevision]);
+  }, [project, playheadTicks, isPlaying, muted, masterVolume, activeItems, mediaMap, trackMap, mediaRevision]);
 
-  const backendLabel =
-    backend === 'webgl2' ? 'WebGL2' : backend === 'canvas2d' ? 'Canvas 2D' : 'Initializing';
+  const zoomStyle =
+    viewerZoom === 0
+      ? aspectStyle
+      : { ...aspectStyle, width: `${Math.round(viewerZoom * 100)}%`, maxWidth: 'none', maxHeight: 'none', height: 'auto' };
 
   return (
     <section
-      aria-label="Preview monitor"
-      className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#08090B]"
+      aria-label="Visor de vídeo"
+      className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--bc-bg-stage)]"
     >
-      {/* Monitor canvas stage */}
-      <div className="flex-1 min-h-0 flex items-center justify-center p-5 overflow-hidden">
+      {/* Scrollable stage supporting viewer zoom */}
+      <div className="flex-1 min-h-0 overflow-auto flex items-center justify-center p-5">
         <div
-          className="relative max-w-full max-h-full w-full h-full flex items-center justify-center"
+          style={zoomStyle}
+          className={`relative bg-black border border-[var(--bc-border)] shadow-2xl overflow-hidden flex items-center justify-center shrink-0 ${
+            viewerZoom === 0 ? 'max-w-full max-h-full h-full' : ''
+          }`}
         >
-          <div
-            style={aspectStyle}
-            className="relative max-w-full max-h-full h-full bg-black border border-[#1E2128] shadow-2xl overflow-hidden flex items-center justify-center"
-          >
-            <canvas
-              ref={canvasRef}
-              className="w-full h-full block object-contain"
-            />
+          <canvas ref={canvasRef} className="w-full h-full block object-contain" />
 
-            {/* Honest empty project / empty frame overlay */}
-            {activeItems.filter((i) => i.type !== 'audio').length === 0 && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
-                <Film className="w-7 h-7 text-[#343A47] mb-2.5 stroke-[1.4]" />
-                <p className="text-[13px] font-medium text-[#858D9D]">
-                  {hasAnyClips
-                    ? 'No visual clip at current playhead position'
-                    : 'Project timeline is empty'}
-                </p>
-                <p className="text-[11.5px] text-[#555C6B] mt-1 tabular-nums">
-                  {canvasW} × {canvasH} · {project.settings.frameRate.label}
-                </p>
-              </div>
-            )}
+          {activeItems.filter((i) => i.type !== 'audio').length === 0 && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
+              <Film className="w-7 h-7 text-[#3C4352] mb-2.5 stroke-[1.4]" />
+              <p className="text-[13px] font-medium text-[#8B93A3]">
+                {hasAnyClips
+                  ? 'Sin capa visual en esta posición'
+                  : 'Línea de tiempo vacía'}
+              </p>
+              <p className="text-[11.5px] text-[#5C6475] mt-1 tabular-nums">
+                {canvasW} × {canvasH} · {project.settings.frameRate.label}
+              </p>
+            </div>
+          )}
 
-            {missingActiveCount > 0 && (
-              <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#2B1517]/95 border border-[#8C3A42] text-[11.5px] text-[#F5A3AA] pointer-events-none">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>
-                  {missingActiveCount} offline clip{missingActiveCount === 1 ? '' : 's'} at playhead
-                </span>
-              </div>
-            )}
-          </div>
+          {missingActiveCount > 0 && (
+            <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#2B1517]/95 border border-[#8C3A42] text-[11.5px] text-[#F5A3AA] pointer-events-none">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>{missingActiveCount} clip(s) sin conexión</span>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Transport & timecode bar */}
-      <div className="h-12 shrink-0 flex items-center justify-between gap-4 px-4 bg-[#111317] border-t border-[#252932] select-none">
-        {/* Timecode readout */}
-        <div className="flex items-center gap-2 min-w-0 font-mono-tabular text-[12.5px]">
-          <span className="text-[#ECEDF0] font-medium">
-            {formatTimecode(playheadTicks, project.settings.frameRate)}
-          </span>
-          <span className="text-[#4E5563]">/</span>
-          <span className="text-[#6E7585]">
+      {/* Transport & viewer zoom bar */}
+      <div className="h-12 shrink-0 flex items-center justify-between gap-3 px-4 bg-[var(--bc-bg-rail)] border-t border-[var(--bc-border)] select-none">
+        <div className="flex items-center gap-1.5 font-mono-tabular text-[12px] shrink-0">
+          <span className="font-medium">{formatTimecode(playheadTicks, project.settings.frameRate)}</span>
+          <span className="text-[var(--bc-text-muted)]">/</span>
+          <span className="text-[var(--bc-text-muted)]">
             {formatTimecode(timelineDuration, project.settings.frameRate)}
           </span>
         </div>
 
-        {/* Playback buttons */}
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
@@ -340,18 +343,18 @@ export function PreviewMonitor() {
               setIsPlaying(false);
               setPlayheadTicks(0, true);
             }}
-            title="Go to start (Home)"
-            aria-label="Go to start"
-            className="h-8 w-8 flex items-center justify-center rounded text-[#A1A7B3] hover:text-[#ECEDF0] hover:bg-[#232730] transition-colors"
+            title="Inicio (Home)"
+            aria-label="Ir al inicio"
+            className="h-8 w-8 flex items-center justify-center rounded text-[var(--bc-text-secondary)] hover:bg-[var(--bc-bg-hover)]"
           >
             <SkipBack className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => stepPlayheadFrames(-1)}
-            title="Previous frame (Left Arrow)"
-            aria-label="Previous frame"
-            className="h-8 w-8 flex items-center justify-center rounded text-[#A1A7B3] hover:text-[#ECEDF0] hover:bg-[#232730] transition-colors"
+            title="Fotograma anterior (←)"
+            aria-label="Fotograma anterior"
+            className="h-8 w-8 flex items-center justify-center rounded text-[var(--bc-text-secondary)] hover:bg-[var(--bc-bg-hover)]"
           >
             <StepBack className="w-3.5 h-3.5" />
           </button>
@@ -359,18 +362,19 @@ export function PreviewMonitor() {
             type="button"
             onClick={togglePlayPause}
             disabled={!hasAnyClips}
-            title={hasAnyClips ? 'Play / Pause (Space)' : 'Add a clip to the timeline to preview playback'}
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="h-8 w-9 flex items-center justify-center rounded bg-[#ECEDF0] text-[#0E0F12] hover:bg-white disabled:bg-[#252932] disabled:text-[#555C6B] transition-colors"
+            title={hasAnyClips ? 'Reproducir / Pausar (Espacio)' : 'Añade un clip para reproducir'}
+            aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
+            className="h-8 w-9 flex items-center justify-center rounded text-white disabled:opacity-35 transition-opacity"
+            style={{ backgroundColor: 'var(--bc-accent)' }}
           >
             {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
           </button>
           <button
             type="button"
             onClick={() => stepPlayheadFrames(1)}
-            title="Next frame (Right Arrow)"
-            aria-label="Next frame"
-            className="h-8 w-8 flex items-center justify-center rounded text-[#A1A7B3] hover:text-[#ECEDF0] hover:bg-[#232730] transition-colors"
+            title="Siguiente fotograma (→)"
+            aria-label="Siguiente fotograma"
+            className="h-8 w-8 flex items-center justify-center rounded text-[var(--bc-text-secondary)] hover:bg-[var(--bc-bg-hover)]"
           >
             <StepForward className="w-3.5 h-3.5" />
           </button>
@@ -380,29 +384,48 @@ export function PreviewMonitor() {
               setIsPlaying(false);
               setPlayheadTicks(timelineDuration, true);
             }}
-            title="Go to end (End)"
-            aria-label="Go to end"
-            className="h-8 w-8 flex items-center justify-center rounded text-[#A1A7B3] hover:text-[#ECEDF0] hover:bg-[#232730] transition-colors"
+            title="Final (End)"
+            aria-label="Ir al final"
+            className="h-8 w-8 flex items-center justify-center rounded text-[var(--bc-text-secondary)] hover:bg-[var(--bc-bg-hover)]"
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => updatePrefs({ loopPlayback: !loopPlayback })}
+            title="Repetir reproducción"
+            aria-label="Repetir reproducción"
+            className={`h-8 w-8 flex items-center justify-center rounded transition-colors ${
+              loopPlayback
+                ? 'text-[var(--bc-accent)] bg-[var(--bc-accent-soft)]'
+                : 'text-[var(--bc-text-muted)] hover:bg-[var(--bc-bg-hover)]'
+            }`}
+          >
+            <Repeat className="w-3.5 h-3.5" />
+          </button>
         </div>
 
-        {/* Quiet monitor format & mute */}
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="hidden md:inline text-[11.5px] text-[#6E7585] tabular-nums whitespace-nowrap">
-            {canvasW}×{canvasH} · {project.settings.frameRate.label} · {backendLabel}
-          </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <select
+            aria-label="Zoom del visor"
+            value={viewerZoom}
+            onChange={(e) => setViewerZoom(Number(e.target.value))}
+            className="h-7 px-2 rounded bg-[var(--bc-bg-input)] border border-[var(--bc-border)] text-[11.5px] tabular-nums"
+          >
+            <option value={0}>Ajustar</option>
+            <option value={0.5}>50%</option>
+            <option value={0.75}>75%</option>
+            <option value={1}>100%</option>
+            <option value={1.5}>150%</option>
+            <option value={2}>200%</option>
+          </select>
           <button
             type="button"
             onClick={() => setMuted((m) => !m)}
-            title={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-            aria-label={muted ? 'Unmute preview audio' : 'Mute preview audio'}
-            className={`h-8 w-8 flex items-center justify-center rounded transition-colors ${
-              muted
-                ? 'text-[#F5A3AA] bg-[#2B1517]'
-                : 'text-[#A1A7B3] hover:text-[#ECEDF0] hover:bg-[#232730]'
-            }`}
+            title={muted ? 'Activar sonido' : 'Silenciar vista previa'}
+            aria-label={muted ? 'Activar sonido' : 'Silenciar vista previa'}
+            className="h-8 w-8 flex items-center justify-center rounded text-[var(--bc-text-secondary)] hover:bg-[var(--bc-bg-hover)]"
+            style={muted ? { color: 'var(--bc-danger-text)', backgroundColor: 'var(--bc-danger-bg)' } : undefined}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>

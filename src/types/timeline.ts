@@ -1,10 +1,10 @@
 import type { Tick } from './time';
 
 /**
- * Hybrid timeline track types supporting track-based media editing
- * and flexible visual composition layers.
+ * Extended hybrid timeline track types supporting track-based media editing,
+ * visual layers, shapes, text, and nested compositions.
  */
-export type TrackKind = 'video' | 'audio' | 'layer';
+export type TrackKind = 'video' | 'audio' | 'image' | 'text' | 'shape' | 'layer' | 'composition';
 
 export interface TimelineTrack {
   readonly id: string;
@@ -15,6 +15,18 @@ export interface TimelineTrack {
   readonly muted: boolean;
   readonly hidden: boolean;
   readonly locked: boolean;
+  /** Optional custom identifying color hex for track header & clips. */
+  readonly color?: string;
+  /** Audio track volume (0..2, 1.0 = 0 dB). */
+  readonly volume?: number;
+  /** Optional hierarchical parent track ID (sublayer / related track). */
+  readonly parentTrackId?: string | null;
+  /** Optional collapsible group ID. */
+  readonly groupId?: string | null;
+  /** Audio category label for organizational grouping (e.g., Voz, Música, SFX). */
+  readonly category?: string;
+  /** Collapse state for parent tracks with sublayers. */
+  readonly collapsed?: boolean;
 }
 
 export type TimelineItemType =
@@ -22,22 +34,27 @@ export type TimelineItemType =
   | 'audio'
   | 'image'
   | 'text'
+  | 'shape'
   | 'overlay'
   | 'composition';
 
+export type ShapeKind = 'rectangle' | 'ellipse' | 'line' | 'rounded-rect';
+
 export interface ClipTransform {
-  readonly x: number; // px offset from canvas center
-  readonly y: number; // px offset from canvas center
-  readonly scaleX: number; // 1.0 = 100%
-  readonly scaleY: number; // 1.0 = 100%
+  readonly x: number;
+  readonly y: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
   readonly rotationDeg: number;
-  readonly anchorX: number; // normalized 0..1
-  readonly anchorY: number; // normalized 0..1
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly flipH?: boolean;
+  readonly flipV?: boolean;
 }
 
 export interface ClipAudioSettings {
-  readonly gainDb: number; // 0 dB default
-  readonly pan: number; // -1..1
+  readonly gainDb: number;
+  readonly pan: number;
   readonly muted: boolean;
 }
 
@@ -53,11 +70,12 @@ export interface TransitionRef {
   readonly transitionId: string;
   readonly durationTicks: Tick;
   readonly placement: 'in' | 'out';
+  readonly parameters?: Record<string, number | string | boolean>;
 }
 
 export interface KeyframePoint {
   readonly id: string;
-  readonly timeTicks: Tick; // relative to clip start
+  readonly timeTicks: Tick;
   readonly value: number;
   readonly interpolation: 'linear' | 'ease-in' | 'ease-out' | 'bezier';
 }
@@ -72,25 +90,24 @@ export interface TimelineItemBase {
   readonly type: TimelineItemType;
   readonly trackId: string;
   readonly name: string;
-  /** Linked media reference ID (null for procedural items such as text or compositions). */
   readonly sourceMediaId: string | null;
-  /** Clip start on timeline in exact integer Ticks. */
   readonly startTicks: Tick;
-  /** Source in-point in exact integer Ticks. */
   readonly sourceInTicks: Tick;
-  /** Source out-point in exact integer Ticks. */
   readonly sourceOutTicks: Tick;
-  /** Visible timeline duration in exact integer Ticks (sourceOutTicks - sourceInTicks for non-retimed clips). */
   readonly durationTicks: Tick;
   readonly enabled: boolean;
   readonly locked: boolean;
   readonly transform: ClipTransform;
-  readonly opacity: number; // 0..1
+  readonly opacity: number;
   readonly layerOrder: number;
   readonly audio: ClipAudioSettings;
   readonly effects: ReadonlyArray<EffectInstance>;
   readonly transitions: ReadonlyArray<TransitionRef>;
   readonly animations: ReadonlyArray<KeyframeTrack>;
+  /** Optional section grouping ID. */
+  readonly sectionId?: string | null;
+  /** Optional custom clip color override. */
+  readonly color?: string;
 }
 
 export interface VideoTimelineItem extends TimelineItemBase {
@@ -114,6 +131,19 @@ export interface TextTimelineItem extends TimelineItemBase {
   readonly fontFamily: string;
   readonly fontSizePx: number;
   readonly fillColor: string;
+  readonly backgroundColor?: string;
+  readonly align?: 'left' | 'center' | 'right';
+}
+
+export interface ShapeTimelineItem extends TimelineItemBase {
+  readonly type: 'shape';
+  readonly shapeKind: ShapeKind;
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly fillColor: string;
+  readonly strokeColor: string;
+  readonly strokeWidthPx: number;
+  readonly cornerRadiusPx: number;
 }
 
 export interface OverlayTimelineItem extends TimelineItemBase {
@@ -130,14 +160,29 @@ export type TimelineItem =
   | AudioTimelineItem
   | ImageTimelineItem
   | TextTimelineItem
+  | ShapeTimelineItem
   | OverlayTimelineItem
   | CompositionTimelineItem;
+
+/**
+ * Named timeline section (grouping) that can be independently duplicated
+ * with all member clips, relative timing, effects, transitions, and properties.
+ */
+export interface TimelineSection {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly startTicks: Tick;
+  readonly endTicks: Tick;
+  readonly clipIds: ReadonlyArray<string>;
+}
 
 export interface TimelineState {
   readonly id: string;
   readonly name: string;
   readonly tracks: ReadonlyArray<TimelineTrack>;
   readonly items: ReadonlyArray<TimelineItem>;
+  readonly sections?: ReadonlyArray<TimelineSection>;
   readonly zoomPixelsPerSecond: number;
   readonly snappingEnabled: boolean;
 }

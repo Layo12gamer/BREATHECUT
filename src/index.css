@@ -1,23 +1,151 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
+/* Default theme: Obsidian Studio (Grafito Oscuro) */
+:root,
+[data-theme="obsidian"] {
   --bc-bg-stage: #08090B;
   --bc-bg-base: #0E0F12;
   --bc-bg-panel: #14161B;
+  --bc-bg-rail: #111317;
   --bc-bg-elevated: #1B1E25;
   --bc-bg-hover: #232730;
+  --bc-bg-input: #0E0F12;
   --bc-border: #252932;
+  --bc-border-strong: #343A47;
   --bc-border-subtle: #1D2027;
   --bc-text-primary: #ECEDF0;
   --bc-text-secondary: #A1A7B3;
   --bc-text-muted: #6E7585;
+  --bc-track-lane-a: #0F1115;
+  --bc-track-lane-b: #0C0E11;
+  --bc-danger: #EF4444;
+  --bc-danger-bg: #241517;
+  --bc-danger-border: #663036;
+  --bc-danger-text: #F5A3AA;
+  --bc-warn-bg: #221B11;
+  --bc-warn-border: #6B5023;
+  --bc-warn-text: #E5B567;
+  --bc-ok-text: #4ADE80;
+  --bc-scroll-track: #101216;
+  --bc-scroll-thumb: #2C313C;
+  --bc-scroll-thumb-hover: #3D4454;
+}
+
+[data-theme="slate"] {
+  --bc-bg-stage: #0C1017;
+  --bc-bg-base: #131822;
+  --bc-bg-panel: #19202C;
+  --bc-bg-rail: #151B26;
+  --bc-bg-elevated: #212A39;
+  --bc-bg-hover: #2A3548;
+  --bc-bg-input: #111620;
+  --bc-border: #2B3648;
+  --bc-border-strong: #3C4A62;
+  --bc-border-subtle: #212A38;
+  --bc-text-primary: #EEF2F7;
+  --bc-text-secondary: #ABB6C7;
+  --bc-text-muted: #768499;
+  --bc-track-lane-a: #141A24;
+  --bc-track-lane-b: #10151E;
+  --bc-danger-bg: #2A161A;
+  --bc-danger-border: #78333D;
+  --bc-danger-text: #F7AAB0;
+  --bc-warn-bg: #261E12;
+  --bc-warn-border: #785925;
+  --bc-warn-text: #EBC173;
+  --bc-ok-text: #4ADE80;
+  --bc-scroll-track: #131822;
+  --bc-scroll-thumb: #313E52;
+  --bc-scroll-thumb-hover: #445570;
+}
+
+[data-theme="midnight"] {
+  --bc-bg-stage: #04060A;
+  --bc-bg-base: #080B10;
+  --bc-bg-panel: #0E121A;
+  --bc-bg-rail: #0B0E14;
+  --bc-bg-elevated: #151B26;
+  --bc-bg-hover: #1D2534;
+  --bc-bg-input: #070A0F;
+  --bc-border: #1E2533;
+  --bc-border-strong: #2E384D;
+  --bc-border-subtle: #151A24;
+  --bc-text-primary: #F1F5F9;
+  --bc-text-secondary: #9BA7B8;
+  --bc-text-muted: #647285;
+  --bc-track-lane-a: #090C12;
+  --bc-track-lane-b: #06090D;
+  --bc-danger-bg: #211114;
+  --bc-danger-border: #632830;
+  --bc-danger-text: #F5A3AA;
+  --bc-warn-bg: #1D170E;
+  --bc-warn-border: #63491E;
+  --bc-warn-text: #E5B567;
+  --bc-ok-text: #4ADE80;
+  --bc-scroll-track: #080B10;
+  --bc-scroll-thumb: #242C3D;
+  --bc-scroll-thumb-hover: #354158;
+}
+
+[data-theme="light"] {
+  --bc-bg-stage: #DDE2EA;
+  --bc-bg-base: #F3F5F8;
+  --bc-bg-panel: #FFFFFF;
+  --bc-bg-rail: #ECEFF4;
+  --bc-bg-elevated: #F1F4F8;
+  --bc-bg-hover: #E5E9F0;
+  --bc-bg-input: #FFFFFF;
+  --bc-border: #D5DCE6;
+  --bc-border-strong: #B8C2D1;
+  --bc-border-subtle: #E6EBF1;
+  --bc-text-primary: #111827;
+  --bc-text-secondary: #475569;
+  --bc-text-muted: #64748B;
+  --bc-track-lane-a: #F7F9FC;
+  --bc-track-lane-b: #EEF2F7;
+  --bc-danger: #DC2626;
+  --bc-danger-bg: #FEF2F2;
+  --bc-danger-border: #FCA5A5;
+  --bc-danger-text: #B91C1C;
+  --bc-warn-bg: #FFFBEB;
+  --bc-warn-border: #FCD34D;
+  --bc-warn-text: #B45309;
+  --bc-ok-text: #15803D;
+  --bc-scroll-track: #EEF2F7;
+  --bc-scroll-thumb: #CBD5E1;
+  --bc-scroll-thumb-hover: #94A3B8;
+}
+
+/* Global accent palettes aligned with Print family */
+:root,
+[data-accent="blue"] {
   --bc-accent: #3B82F6;
   --bc-accent-hover: #2563EB;
-  --bc-accent-soft: rgba(59, 130, 246, 0.14);
-  --bc-danger: #EF4444;
-  --bc-danger-soft: rgba(239, 68, 68, 0.14);
-  --bc-warn: #D97706;
+  --bc-accent-soft: rgba(59, 130, 246, 0.16);
+}
+[data-accent="teal"] {
+  --bc-accent: #14B8A6;
+  --bc-accent-hover: #0D9488;
+  --bc-accent-soft: rgba(20, 184, 166, 0.16);
+}
+[data-accent="indigo"] {
+  --bc-accent: #6366F1;
+  --bc-accent-hover: #4F46E5;
+  --bc-accent-soft: rgba(99, 102, 241, 0.16);
+}
+[data-accent="amber"] {
+  --bc-accent: #D97706;
+  --bc-accent-hover: #B45309;
+  --bc-accent-soft: rgba(217, 119, 6, 0.16);
+}
+[data-accent="rose"] {
+  --bc-accent: #E11D48;
+  --bc-accent-hover: #BE123C;
+  --bc-accent-soft: rgba(225, 29, 72, 0.16);
+}
+
+:root {
   --bc-font-display: "Manrope", system-ui, sans-serif;
   --bc-font-sans: "DM Sans", system-ui, sans-serif;
   --bc-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
@@ -70,37 +198,35 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Precision studio scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #101216;
+  background: var(--bc-scroll-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2C313C;
+  background: var(--bc-scroll-thumb);
   border-radius: 4px;
-  border: 2px solid #101216;
+  border: 2px solid var(--bc-scroll-track);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3D4454;
+  background: var(--bc-scroll-thumb-hover);
 }
 
 ::-webkit-scrollbar-corner {
-  background: #101216;
+  background: var(--bc-scroll-track);
 }
 
-/* Clean custom range slider */
 input[type="range"].bc-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
   border-radius: 2px;
-  background: #282D38;
+  background: var(--bc-border-strong);
   outline: none;
 }
 
@@ -110,8 +236,8 @@ input[type="range"].bc-slider::-webkit-slider-thumb {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #ECEDF0;
-  border: 1.5px solid #14161B;
+  background: var(--bc-text-primary);
+  border: 1.5px solid var(--bc-bg-panel);
   cursor: pointer;
   transition: transform 120ms ease;
 }
@@ -124,9 +250,15 @@ input[type="range"].bc-slider::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #ECEDF0;
-  border: 1.5px solid #14161B;
+  background: var(--bc-text-primary);
+  border: 1.5px solid var(--bc-bg-panel);
   cursor: pointer;
+}
+
+/* Compact density option */
+[data-compact="true"] .bc-compact-pad {
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

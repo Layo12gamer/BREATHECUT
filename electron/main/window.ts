@@ -1,13 +1,26 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, shell } from 'electron';
 
+function resolveWindowIcon(): string | undefined {
+  const candidates = [
+    path.join(__dirname, '../../dist/assets/aistudio/image_ea126b7d.png'),
+    path.join(__dirname, '../../public/assets/aistudio/image_ea126b7d.png'),
+    path.join(__dirname, '../../build/icon.png'),
+    path.join(__dirname, '../../build/breathecut.ico'),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 export function createMainWindow(): BrowserWindow {
+  const icon = resolveWindowIcon();
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1080,
     minHeight: 680,
     title: 'BreatheCut',
+    ...(icon ? { icon } : {}),
     backgroundColor: '#0E0F12',
     show: false,
     autoHideMenuBar: false,

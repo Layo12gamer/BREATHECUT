@@ -2,71 +2,7 @@ import type { IPreviewEngine, PreviewBackendKind, PreviewRenderStatus } from '..
 import type { MediaReference } from '../../types/media';
 import type { BreatheCutProject } from '../../types/project';
 import type { Tick } from '../../types/time';
-import type { TextTimelineItem, TimelineItem } from '../../types/timeline';
-
-const VERTEX_SHADER_SRC = `#version 300 es
-precision mediump float;
-layout(location = 0) in vec2 aPos;
-layout(location = 1) in vec2 aUv;
-
-uniform vec2 uCanvasSize;
-uniform vec2 uQuadSize;
-uniform vec2 uOffset;
-uniform vec2 uScale;
-uniform float uRotation;
-
-out vec2 vUv;
-
-void main() {
-  vec2 scaled = aPos * uQuadSize * uScale;
-  float c = cos(uRotation);
-  float s = sin(uRotation);
-  vec2 rotated = vec2(scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c);
-  vec2 pixelPos = (uCanvasSize * 0.5) + uOffset + rotated;
-  vec2 ndc = (pixelPos / uCanvasSize) * 2.0 - 1.0;
-  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
-  vUv = aUv;
-}
-`;
-
-const FRAGMENT_SHADER_SRC = `#version 300 es
-precision mediump float;
-in vec2 vUv;
-uniform sampler2D uTexture;
-uniform float uOpacity;
-out vec4 outColor;
-
-void main() {
-  vec4 tex = texture(uTexture, vUv);
-  outColor = vec4(tex.rgb, tex.a * uOpacity);
-}
-`;
-
-function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (!shader) return null;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return null;
-  }
-  return shader;
-}
-
-function parseHexToRgba(hex: string): [number, number, number, number] {
-  const cleaned = hex.replace('#', '');
-  if (cleaned.length !== 6) return [0, 0, 0, 1];
-  const r = parseInt(cleaned.slice(0, 2), 16) / 255;
-  const g = parseInt(cleaned.slice(2, 4), 16) / 255;
-  const b = parseInt(cleaned.slice(4, 6), 16) / 255;
-  return [
-    Number.isFinite(r) ? r : 0,
-    Number.isFinite(g) ? g : 0,
-    Number.isFinite(b) ? b : 0,
-    1,
-  ];
-}
+import type { ShapeTimelineItem, TextTimelineItem, TimelineItem } from '../../types/timeline';
 
 function computeContainFit(
   srcW: number,
@@ -85,29 +21,128 @@ function computeContainFit(
   return { width: dstH * srcAspect, height: dstH };
 }
 
+function buildCssFilter(item: TimelineItem): string {
+  const filters: string[] = [];
+  for (const fx of item.effects) {
+    if (!fx.enabled) continue;
+    switch (fx.effectId) {
+      case 'brightness':
+        filters.push(`brightness(${Number(fx.parameters.amount ?? 1)})`);
+        break;
+      case 'contrast':
+        filters.push(`contrast(${Number(fx.parameters.amount ?? 1)})`);
+        break;
+      case 'saturation':
+        filters.push(`saturate(${Number(fx.parameters.amount ?? 1)})`);
+        break;
+      case 'grayscale':
+        filters.push(`grayscale(${Number(fx.parameters.amount ?? 1)})`);
+        break;
+      case 'sepia':
+        filters.push(`sepia(${Number(fx.parameters.amount ?? 1)})`);
+        break;
+      case 'invert':
+        filters.push(`invert(${Number(fx.parameters.amount ?? 1)})`);
+        break;
+      case 'temperature':
+        filters.push(`hue-rotate(${Number(fx.parameters.shift ?? 0)}deg)`);
+        break;
+      case 'blur':
+        filters.push(`blur(${Math.max(0, Number(fx.parameters.radius ?? 0))}px)`);
+        break;
+    }
+  }
+  return filters.length > 0 ? filters.join(' ') : 'none';
+}
+
+function computeTransitionState(item: TimelineItem, playheadTicks: Tick): {
+  opacityMul: number;
+  offsetXFactor: number;
+  scaleMul: number;
+  fadeOverlayColor: string | null;
+  fadeOverlayAlpha: number;
+} {
+  let opacityMul = 1;
+  let offsetXFactor = 0;
+  let scaleMul = 1;
+  let fadeOverlayColor: string | null = null;
+  let fadeOverlayAlpha = 0;
+
+  const localTicks = playheadTicks - item.startTicks;
+  const remainingTicks = item.durationTicks - localTicks;
+
+  for (const tr of item.transitions) {
+    if (tr.durationTicks <= 0) continue;
+    const dur = Math.min(tr.durationTicks, item.durationTicks);
+    let progress = 1; // 1 = fully visible
+
+    if (tr.placement === 'in' && localTicks < dur) {
+      progress = Math.max(0, Math.min(1, localTicks / dur));
+    } else if (tr.placement === 'out' && remainingTicks < dur) {
+      progress = Math.max(0, Math.min(1, remainingTicks / dur));
+    } else {
+      continue;
+    }
+
+    const eased = progress * progress * (3 - 2 * progress);
+
+    switch (tr.transitionId) {
+      case 'cross-dissolve':
+        opacityMul *= eased;
+        break;
+      case 'fade-black':
+        fadeOverlayColor = '#000000';
+        fadeOverlayAlpha = Math.max(fadeOverlayAlpha, 1 - eased);
+        break;
+      case 'fade-white':
+        fadeOverlayColor = '#FFFFFF';
+        fadeOverlayAlpha = Math.max(fadeOverlayAlpha, 1 - eased);
+        break;
+      case 'slide-left':
+        offsetXFactor += tr.placement === 'in' ? 1 - eased : -(1 - eased);
+        opacityMul *= Math.min(1, eased * 1.15);
+        break;
+      case 'zoom-in':
+        scaleMul *= 0.8 + 0.2 * eased;
+        opacityMul *= eased;
+        break;
+    }
+  }
+
+  return { opacityMul, offsetXFactor, scaleMul, fadeOverlayColor, fadeOverlayAlpha };
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
 /**
- * WebGL2 GPU composition preview engine with graceful Canvas2D fallback.
- * Renders real decoded video frames, images, text layers, and honest missing-media diagnostics.
+ * Real hybrid composition preview engine.
+ * Renders decoded video frames, images, shapes, text layers, color/blur filters,
+ * masks, flips, vignettes, live transitions, and offline-media diagnostics.
  */
 export class PreviewEngine implements IPreviewEngine {
   public backend: PreviewBackendKind = 'none';
   private canvas: HTMLCanvasElement | null = null;
-  private gl: WebGL2RenderingContext | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
-  private program: WebGLProgram | null = null;
-  private vao: WebGLVertexArrayObject | null = null;
-  private vbo: WebGLBuffer | null = null;
-  private texture: WebGLTexture | null = null;
-  private scratchCanvas: HTMLCanvasElement | null = null;
-  private uniforms: {
-    canvasSize: WebGLUniformLocation | null;
-    quadSize: WebGLUniformLocation | null;
-    offset: WebGLUniformLocation | null;
-    scale: WebGLUniformLocation | null;
-    rotation: WebGLUniformLocation | null;
-    opacity: WebGLUniformLocation | null;
-    texture: WebGLUniformLocation | null;
-  } | null = null;
 
   public readonly webCodecsAvailable: boolean =
     typeof window !== 'undefined' && 'VideoDecoder' in window && 'AudioDecoder' in window;
@@ -115,23 +150,7 @@ export class PreviewEngine implements IPreviewEngine {
   attachCanvas(canvas: HTMLCanvasElement): void {
     this.detachCanvas();
     this.canvas = canvas;
-
-    try {
-      const gl = canvas.getContext('webgl2', {
-        alpha: false,
-        antialias: true,
-        preserveDrawingBuffer: true,
-      });
-      if (gl && this.initWebGL2(gl)) {
-        this.gl = gl;
-        this.backend = 'webgl2';
-        return;
-      }
-    } catch {
-      // Fall through to Canvas2D
-    }
-
-    const ctx2d = canvas.getContext('2d');
+    const ctx2d = canvas.getContext('2d', { alpha: false });
     if (ctx2d) {
       this.ctx2d = ctx2d;
       this.backend = 'canvas2d';
@@ -140,112 +159,84 @@ export class PreviewEngine implements IPreviewEngine {
     }
   }
 
-  private initWebGL2(gl: WebGL2RenderingContext): boolean {
-    const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
-    const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
-    if (!vs || !fs) return false;
-
-    const program = gl.createProgram();
-    if (!program) return false;
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.linkProgram(program);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      gl.deleteProgram(program);
-      return false;
-    }
-
-    // Centered unit quad (-0.5..0.5) with top-down UVs.
-    const vertices = new Float32Array([
-      -0.5, -0.5, 0.0, 0.0,
-      0.5, -0.5, 1.0, 0.0,
-      -0.5, 0.5, 0.0, 1.0,
-      0.5, 0.5, 1.0, 1.0,
-    ]);
-
-    const vao = gl.createVertexArray();
-    const vbo = gl.createBuffer();
-    const texture = gl.createTexture();
-    if (!vao || !vbo || !texture) return false;
-
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
-
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-
-    this.program = program;
-    this.vao = vao;
-    this.vbo = vbo;
-    this.texture = texture;
-    this.uniforms = {
-      canvasSize: gl.getUniformLocation(program, 'uCanvasSize'),
-      quadSize: gl.getUniformLocation(program, 'uQuadSize'),
-      offset: gl.getUniformLocation(program, 'uOffset'),
-      scale: gl.getUniformLocation(program, 'uScale'),
-      rotation: gl.getUniformLocation(program, 'uRotation'),
-      opacity: gl.getUniformLocation(program, 'uOpacity'),
-      texture: gl.getUniformLocation(program, 'uTexture'),
-    };
-    return true;
+  private drawMissingCard(ctx: CanvasRenderingContext2D, label: string, width: number, height: number): void {
+    ctx.fillStyle = '#2B1517';
+    ctx.fillRect(-width / 2, -height / 2, width, height);
+    ctx.strokeStyle = '#8C3A42';
+    ctx.lineWidth = Math.max(2, width * 0.004);
+    ctx.strokeRect(-width / 2 + 2, -height / 2 + 2, width - 4, height - 4);
+    ctx.fillStyle = '#F5A3AA';
+    ctx.font = `600 ${Math.max(18, Math.round(height * 0.055))}px "Manrope", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MEDIA SIN CONEXIÓN', 0, -height * 0.04);
+    ctx.fillStyle = '#E5D1D3';
+    ctx.font = `400 ${Math.max(13, Math.round(height * 0.032))}px "DM Sans", sans-serif`;
+    ctx.fillText(label, 0, height * 0.05);
   }
 
-  private renderTextToScratch(item: TextTimelineItem, width: number, height: number): HTMLCanvasElement {
-    if (!this.scratchCanvas) {
-      this.scratchCanvas = document.createElement('canvas');
+  private drawTextLayer(ctx: CanvasRenderingContext2D, item: TextTimelineItem): void {
+    const fontSize = Math.max(12, item.fontSizePx);
+    ctx.font = `600 ${fontSize}px "${item.fontFamily}", sans-serif`;
+    const align = item.align ?? 'center';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+
+    const lines = (item.textContent || 'Texto').split('\n');
+    const lineHeight = fontSize * 1.2;
+    const totalH = lines.length * lineHeight;
+
+    if (item.backgroundColor && item.backgroundColor.trim().length > 0) {
+      const maxWidth = Math.max(...lines.map((line) => ctx.measureText(line).width));
+      const padX = fontSize * 0.45;
+      const padY = fontSize * 0.25;
+      const rectX =
+        align === 'left'
+          ? -padX
+          : align === 'right'
+            ? -maxWidth - padX
+            : -maxWidth / 2 - padX;
+      ctx.fillStyle = item.backgroundColor;
+      drawRoundedRectPath(ctx, rectX, -totalH / 2 - padY, maxWidth + padX * 2, totalH + padY * 2, 10);
+      ctx.fill();
     }
-    this.scratchCanvas.width = Math.max(1, width);
-    this.scratchCanvas.height = Math.max(1, height);
-    const ctx = this.scratchCanvas.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = item.fillColor || '#FFFFFF';
-      ctx.font = `600 ${Math.max(12, item.fontSizePx)}px "${item.fontFamily}", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(item.textContent || 'Title', width / 2, height / 2);
-    }
-    return this.scratchCanvas;
+
+    ctx.fillStyle = item.fillColor || '#FFFFFF';
+    lines.forEach((line, idx) => {
+      const y = -totalH / 2 + lineHeight * (idx + 0.5);
+      ctx.fillText(line, 0, y);
+    });
   }
 
-  private renderMissingCardToScratch(label: string, width: number, height: number): HTMLCanvasElement {
-    if (!this.scratchCanvas) {
-      this.scratchCanvas = document.createElement('canvas');
+  private drawShapeLayer(ctx: CanvasRenderingContext2D, item: ShapeTimelineItem): void {
+    const w = Math.max(4, item.widthPx);
+    const h = Math.max(4, item.heightPx);
+    ctx.fillStyle = item.fillColor || '#3B82F6';
+
+    if (item.shapeKind === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (item.strokeWidthPx > 0) {
+        ctx.strokeStyle = item.strokeColor || '#FFFFFF';
+        ctx.lineWidth = item.strokeWidthPx;
+        ctx.stroke();
+      }
+      return;
     }
-    this.scratchCanvas.width = Math.max(1, width);
-    this.scratchCanvas.height = Math.max(1, height);
-    const ctx = this.scratchCanvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#2B1517';
-      ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = '#8C3A42';
-      ctx.lineWidth = Math.max(2, width * 0.004);
-      ctx.strokeRect(2, 2, width - 4, height - 4);
-      ctx.fillStyle = '#F5A3AA';
-      ctx.font = `600 ${Math.max(18, Math.round(height * 0.055))}px "Manrope", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('MEDIA OFFLINE', width / 2, height * 0.45);
-      ctx.fillStyle = '#E5D1D3';
-      ctx.font = `400 ${Math.max(13, Math.round(height * 0.032))}px "DM Sans", sans-serif`;
-      ctx.fillText(label, width / 2, height * 0.54);
+
+    if (item.shapeKind === 'line') {
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      return;
     }
-    return this.scratchCanvas;
+
+    drawRoundedRectPath(ctx, -w / 2, -h / 2, w, h, item.shapeKind === 'rounded-rect' ? item.cornerRadiusPx : 0);
+    ctx.fill();
+    if (item.strokeWidthPx > 0) {
+      ctx.strokeStyle = item.strokeColor || '#FFFFFF';
+      ctx.lineWidth = item.strokeWidthPx;
+      ctx.stroke();
+    }
   }
 
   renderFrame(params: {
@@ -260,14 +251,14 @@ export class PreviewEngine implements IPreviewEngine {
     const width = project.settings.resolution.width;
     const height = project.settings.resolution.height;
 
-    if (!this.canvas) {
+    if (!this.canvas || !this.ctx2d) {
       return {
         backend: 'none',
         webCodecsAvailable: this.webCodecsAvailable,
         activeFrameTicks: playheadTicks,
-        activeClipCount: activeItems.length,
+        activeClipCount: 0,
         missingClipCount: 0,
-        message: 'Preview canvas is not attached.',
+        message: 'Visor no inicializado.',
       };
     }
 
@@ -276,105 +267,109 @@ export class PreviewEngine implements IPreviewEngine {
       this.canvas.height = height;
     }
 
+    const ctx = this.ctx2d;
+    ctx.save();
+    ctx.filter = 'none';
+    ctx.fillStyle = project.settings.backgroundColor || '#000000';
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+
     const visualItems = activeItems.filter((i) => i.type !== 'audio');
     let missingCount = 0;
 
-    if (this.backend === 'webgl2' && this.gl && this.program && this.vao && this.texture && this.uniforms) {
-      const gl = this.gl;
-      gl.viewport(0, 0, width, height);
-      const [r, g, b, a] = parseHexToRgba(project.settings.backgroundColor || '#000000');
-      gl.clearColor(r, g, b, a);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+    for (const item of visualItems) {
+      const transition = computeTransitionState(item, playheadTicks);
+      const flipH =
+        Boolean(item.transform.flipH) ||
+        item.effects.some((fx) => fx.enabled && fx.effectId === 'flip-h');
+      const flipV =
+        Boolean(item.transform.flipV) ||
+        item.effects.some((fx) => fx.enabled && fx.effectId === 'flip-v');
 
-      gl.useProgram(this.program);
-      gl.bindVertexArray(this.vao);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.texture);
-      gl.uniform1i(this.uniforms.texture, 0);
-      gl.uniform2f(this.uniforms.canvasSize, width, height);
+      const circleMask = item.effects.find((fx) => fx.enabled && fx.effectId === 'circle-mask');
+      const roundedMask = item.effects.find((fx) => fx.enabled && fx.effectId === 'rounded-mask');
+      const vignette = item.effects.find((fx) => fx.enabled && fx.effectId === 'vignette');
 
-      for (const item of visualItems) {
-        let source: TexImageSource | null = null;
-        let fitW = width;
-        let fitH = height;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, item.opacity * transition.opacityMul));
+      ctx.translate(
+        width / 2 + item.transform.x + transition.offsetXFactor * width * 0.45,
+        height / 2 + item.transform.y
+      );
+      ctx.rotate((item.transform.rotationDeg * Math.PI) / 180);
+      ctx.scale(
+        item.transform.scaleX * transition.scaleMul * (flipH ? -1 : 1),
+        item.transform.scaleY * transition.scaleMul * (flipV ? -1 : 1)
+      );
 
-        if (item.type === 'text') {
-          source = this.renderTextToScratch(item, width, height);
-        } else if (item.sourceMediaId) {
-          const media = mediaMap.get(item.sourceMediaId);
-          if (!media || media.availability === 'missing' || media.availability === 'unsupported') {
-            missingCount += 1;
-            source = this.renderMissingCardToScratch(media?.displayName ?? item.name, width, height);
-          } else {
-            const el = mediaElements.get(media.id);
-            if (el instanceof HTMLVideoElement) {
-              if (el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0) {
-                source = el;
-                const fitted = computeContainFit(el.videoWidth, el.videoHeight, width, height);
-                fitW = fitted.width;
-                fitH = fitted.height;
-              }
-            } else if (el instanceof HTMLImageElement) {
-              if (el.complete && el.naturalWidth > 0 && el.naturalHeight > 0) {
-                source = el;
-                const fitted = computeContainFit(el.naturalWidth, el.naturalHeight, width, height);
-                fitW = fitted.width;
-                fitH = fitted.height;
-              }
-            }
-          }
-        }
-
-        if (!source) continue;
-
-        try {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-          gl.uniform2f(this.uniforms.quadSize, fitW, fitH);
-          gl.uniform2f(this.uniforms.offset, item.transform.x, item.transform.y);
-          gl.uniform2f(this.uniforms.scale, item.transform.scaleX, item.transform.scaleY);
-          gl.uniform1f(this.uniforms.rotation, (item.transform.rotationDeg * Math.PI) / 180);
-          gl.uniform1f(this.uniforms.opacity, Math.max(0, Math.min(1, item.opacity)));
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        } catch {
-          // Keep rendering remaining layers even if one frame upload fails.
+      // Apply clipping mask when active
+      let fitW = width;
+      let fitH = height;
+      if (item.sourceMediaId) {
+        const el = mediaElements.get(item.sourceMediaId);
+        if (el instanceof HTMLVideoElement && el.videoWidth > 0 && el.videoHeight > 0) {
+          const fit = computeContainFit(el.videoWidth, el.videoHeight, width, height);
+          fitW = fit.width;
+          fitH = fit.height;
+        } else if (el instanceof HTMLImageElement && el.naturalWidth > 0 && el.naturalHeight > 0) {
+          const fit = computeContainFit(el.naturalWidth, el.naturalHeight, width, height);
+          fitW = fit.width;
+          fitH = fit.height;
         }
       }
-    } else if (this.ctx2d) {
-      const ctx = this.ctx2d;
-      ctx.fillStyle = project.settings.backgroundColor || '#000000';
-      ctx.fillRect(0, 0, width, height);
 
-      for (const item of visualItems) {
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, item.opacity));
-        ctx.translate(width / 2 + item.transform.x, height / 2 + item.transform.y);
-        ctx.rotate((item.transform.rotationDeg * Math.PI) / 180);
-        ctx.scale(item.transform.scaleX, item.transform.scaleY);
+      if (circleMask) {
+        const sizeFactor = Math.max(0.15, Math.min(1, Number(circleMask.parameters.size ?? 0.8)));
+        const r = Math.min(fitW, fitH) * 0.5 * sizeFactor;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.clip();
+      } else if (roundedMask) {
+        const radius = Math.max(0, Number(roundedMask.parameters.radius ?? 48));
+        drawRoundedRectPath(ctx, -fitW / 2, -fitH / 2, fitW, fitH, radius);
+        ctx.clip();
+      }
 
-        if (item.type === 'text') {
-          ctx.fillStyle = item.fillColor || '#FFFFFF';
-          ctx.font = `600 ${Math.max(12, item.fontSizePx)}px "${item.fontFamily}", sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(item.textContent || 'Title', 0, 0);
-        } else if (item.sourceMediaId) {
-          const media = mediaMap.get(item.sourceMediaId);
-          if (!media || media.availability === 'missing' || media.availability === 'unsupported') {
-            missingCount += 1;
-            const card = this.renderMissingCardToScratch(media?.displayName ?? item.name, width, height);
-            ctx.drawImage(card, -width / 2, -height / 2, width, height);
-          } else {
-            const el = mediaElements.get(media.id);
-            if (el instanceof HTMLVideoElement && el.readyState >= 2) {
-              const fitted = computeContainFit(el.videoWidth, el.videoHeight, width, height);
-              ctx.drawImage(el, -fitted.width / 2, -fitted.height / 2, fitted.width, fitted.height);
-            } else if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
-              const fitted = computeContainFit(el.naturalWidth, el.naturalHeight, width, height);
-              ctx.drawImage(el, -fitted.width / 2, -fitted.height / 2, fitted.width, fitted.height);
-            }
+      ctx.filter = buildCssFilter(item);
+
+      if (item.type === 'text') {
+        this.drawTextLayer(ctx, item);
+      } else if (item.type === 'shape') {
+        this.drawShapeLayer(ctx, item);
+      } else if (item.sourceMediaId) {
+        const media = mediaMap.get(item.sourceMediaId);
+        if (!media || media.availability === 'missing' || media.availability === 'unsupported') {
+          missingCount += 1;
+          ctx.filter = 'none';
+          this.drawMissingCard(ctx, media?.displayName ?? item.name, width, height);
+        } else {
+          const el = mediaElements.get(media.id);
+          if (el instanceof HTMLVideoElement && el.readyState >= 2) {
+            ctx.drawImage(el, -fitW / 2, -fitH / 2, fitW, fitH);
+          } else if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
+            ctx.drawImage(el, -fitW / 2, -fitH / 2, fitW, fitH);
           }
         }
+      }
 
+      if (vignette) {
+        ctx.filter = 'none';
+        const strength = Math.max(0, Math.min(1, Number(vignette.parameters.strength ?? 0.55)));
+        const outerR = Math.hypot(fitW, fitH) * 0.55;
+        const grad = ctx.createRadialGradient(0, 0, outerR * 0.35, 0, 0, outerR);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(1, `rgba(0,0,0,${(strength * 0.85).toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(-fitW / 2, -fitH / 2, fitW, fitH);
+      }
+
+      ctx.restore();
+
+      if (transition.fadeOverlayColor && transition.fadeOverlayAlpha > 0.005) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, transition.fadeOverlayAlpha));
+        ctx.fillStyle = transition.fadeOverlayColor;
+        ctx.fillRect(0, 0, width, height);
         ctx.restore();
       }
     }
@@ -387,31 +382,18 @@ export class PreviewEngine implements IPreviewEngine {
       missingClipCount: missingCount,
       message:
         missingCount > 0
-          ? `${missingCount} clip${missingCount === 1 ? '' : 's'} reference offline media.`
+          ? `${missingCount} clip${missingCount === 1 ? '' : 's'} sin archivo vinculado.`
           : null,
     };
   }
 
   detachCanvas(): void {
-    if (this.gl) {
-      if (this.texture) this.gl.deleteTexture(this.texture);
-      if (this.vbo) this.gl.deleteBuffer(this.vbo);
-      if (this.vao) this.gl.deleteVertexArray(this.vao);
-      if (this.program) this.gl.deleteProgram(this.program);
-    }
-    this.gl = null;
     this.ctx2d = null;
-    this.program = null;
-    this.vao = null;
-    this.vbo = null;
-    this.texture = null;
-    this.uniforms = null;
     this.canvas = null;
     this.backend = 'none';
   }
 
   dispose(): void {
     this.detachCanvas();
-    this.scratchCanvas = null;
   }
 }

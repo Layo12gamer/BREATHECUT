@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { CommandStack } from '../core/history/commandStack';
 import { detectMediaType, normalizePathKey } from '../core/media/formats';
 import { inspectMediaAsset } from '../core/media/inspector';
+import { extractWaveformPeaks } from '../core/media/waveform';
 import {
   createNewProject,
   parseProjectJson,
@@ -9,37 +10,62 @@ import {
   type CreateProjectOptions,
 } from '../core/project/schema';
 import {
+  applyEffectInstance,
+  applyTransitionInstance,
+  cloneTimelineItem,
   computeTimelineDurationTicks,
   createClipFromMedia,
+  createSectionFromClips,
+  createShapeLayerClip,
+  createTextLayerClip,
   createTrack,
+  duplicateSection,
+  duplicateTimelineItems,
   findCompatibleTrack,
   moveTimelineItem,
+  reorderTrack,
   splitTimelineItemAtTick,
   trimTimelineItemLeft,
   trimTimelineItemRight,
 } from '../core/timeline/operations';
-import { snapTicksToFrame } from '../core/timeline/timebase';
+import { secondsToTicks, snapTicksToFrame } from '../core/timeline/timebase';
+import { createDefaultParams, getCatalogItem } from '../engines/effects/EffectsEngine';
 import { getPlatformBridge, registerSessionFile } from '../services/platform';
+import {
+  deleteSavedProject,
+  listSavedProjects,
+  loadProjectFromSummary,
+  upsertSavedProject,
+  type SavedProjectSummary,
+} from '../services/projectLibrary';
 import {
   clearRecoveryDraft,
   loadRecoveryDraft,
   writeRecoveryDraft,
   type RecoveryDraft,
 } from '../services/recovery';
+import { usePreferencesStore } from './preferencesStore';
 import type { PickedMediaFile } from '../types/ipc';
 import type { MediaReference } from '../types/media';
 import type { BreatheCutProject, ProjectSettings } from '../types/project';
 import type { Tick } from '../types/time';
-import type { TimelineItem, TimelineTrack, TrackKind } from '../types/timeline';
+import type {
+  ShapeKind,
+  TimelineItem,
+  TimelineTrack,
+  TrackKind,
+} from '../types/timeline';
 import { createId } from '../utils/id';
 
-export type LeftPanelTab = 'media' | 'effects' | 'transitions' | 'text';
+export type AppView = 'hub' | 'editor';
+export type LeftPanelTab = 'media' | 'effects' | 'transitions' | 'text' | 'shapes';
 
 export type EditorSelection =
   | { readonly kind: 'none' }
   | { readonly kind: 'project' }
   | { readonly kind: 'media'; readonly mediaId: string }
-  | { readonly kind: 'clip'; readonly clipId: string };
+  | { readonly kind: 'clip'; readonly clipId: string }
+  | { readonly kind: 'effect'; readonly clipId: string; readonly effectId: string };
 
 export interface EditorNotification {
   readonly id: string;
@@ -53,12 +79,15 @@ let gestureSnapshot: BreatheCutProject | null = null;
 let autosaveTimer: number | null = null;
 
 function scheduleAutosave(project: BreatheCutProject, sourcePath: string | null): void {
+  const prefs = usePreferencesStore.getState().preferences;
+  if (!prefs.autosaveEnabled) return;
   if (autosaveTimer !== null) {
     window.clearTimeout(autosaveTimer);
   }
+  const delayMs = Math.max(1000, prefs.autosaveIntervalSec * 1000);
   autosaveTimer = window.setTimeout(() => {
     void writeRecoveryDraft(project, sourcePath);
-  }, 1500);
+  }, delayMs);
 }
 
 function getHistoryMeta() {
@@ -71,6 +100,9 @@ function getHistoryMeta() {
 }
 
 export interface EditorStoreState {
+  currentView: AppView;
+  savedProjects: ReadonlyArray<SavedProjectSummary>;
+
   project: BreatheCutProject;
   projectFilePath: string | null;
   isDirty: boolean;
@@ -83,53 +115,96 @@ export interface EditorStoreState {
   redoLabel: string | null;
 
   selection: EditorSelection;
+  selectedClipIds: ReadonlyArray<string>;
+  clipboardClips: ReadonlyArray<TimelineItem>;
+
   activeLeftTab: LeftPanelTab;
   playheadTicks: Tick;
   isPlaying: boolean;
+  viewerZoom: number; // 0 = Ajustar, else 0.5..2.0
 
-  /** Session-only readable URLs keyed by MediaReference.id (never saved into .bcut). */
   previewUrls: Record<string, string>;
+  waveforms: Record<string, ReadonlyArray<number>>;
   notifications: ReadonlyArray<EditorNotification>;
   recoveryDraft: RecoveryDraft | null;
 
   newProjectModalOpen: boolean;
-  relinkMediaId: string | null;
+  settingsModalOpen: boolean;
+  budgetModalOpen: boolean;
 
-  // UI controls
+  // UI & navigation
+  setCurrentView: (view: AppView) => void;
   setActiveLeftTab: (tab: LeftPanelTab) => void;
   setSelection: (selection: EditorSelection) => void;
+  selectClip: (clipId: string, additive?: boolean) => void;
+  clearClipSelection: () => void;
   setNewProjectModalOpen: (open: boolean) => void;
-  setRelinkMediaId: (mediaId: string | null) => void;
+  setSettingsModalOpen: (open: boolean) => void;
+  setBudgetModalOpen: (open: boolean) => void;
+  setViewerZoom: (zoom: number) => void;
   notify: (severity: EditorNotification['severity'], title: string, message: string) => void;
   dismissNotification: (id: string) => void;
 
-  // Project lifecycle
+  // Project hub & lifecycle
+  refreshSavedProjects: () => void;
   createProject: (options: CreateProjectOptions) => void;
   openProject: () => Promise<void>;
+  importProjectToLibrary: () => Promise<void>;
+  openSavedProject: (summary: SavedProjectSummary) => Promise<void>;
+  deleteProjectFromLibrary: (projectId: string) => void;
   saveProject: () => Promise<void>;
   saveProjectAs: () => Promise<void>;
-  updateProjectSettings: (patch: Partial<ProjectSettings>, name?: string) => void;
+  updateProjectSettings: (patch: Partial<ProjectSettings>, name?: string, storageLocation?: string) => void;
   checkRecovery: () => Promise<void>;
   restoreRecovery: () => Promise<void>;
   discardRecovery: () => Promise<void>;
 
-  // Media management (linked files)
+  // Media management
   importMediaFromDialog: () => Promise<void>;
   importMediaFromFiles: (files: ReadonlyArray<File>) => Promise<void>;
   relinkMedia: (mediaId: string) => Promise<void>;
   verifyAllMediaAvailability: () => Promise<void>;
   removeMediaReference: (mediaId: string) => void;
 
-  // Timeline operations (integer tick timebase + undo/redo)
-  addTrack: (kind: TrackKind) => void;
+  // Tracks & layers
+  addTrack: (kind: TrackKind, parentTrackId?: string | null) => void;
   removeTrack: (trackId: string) => void;
+  moveTrackOrder: (trackId: string, direction: 'up' | 'down') => void;
   updateTrack: (trackId: string, patch: Partial<Omit<TimelineTrack, 'id' | 'kind'>>) => void;
+
+  // Clips, text & shapes
   addMediaToTimeline: (mediaId: string, targetTrackId?: string, startTicks?: Tick) => void;
+  addTextLayer: (textContent?: string, targetTrackId?: string, startTicks?: Tick) => void;
+  addShapeLayer: (shapeKind: ShapeKind, targetTrackId?: string, startTicks?: Tick) => void;
   removeClip: (clipId: string) => void;
+  removeSelectedClips: () => void;
   splitClipAtPlayhead: (clipId?: string) => void;
+  copySelectedClips: () => void;
+  cutSelectedClips: () => void;
+  pasteClipsAtPlayhead: () => void;
+  duplicateSelectedClips: () => void;
   updateClip: (clipId: string, patch: Partial<TimelineItem>, recordUndoLabel?: string) => void;
 
-  // Continuous drag / trim transactions
+  // Sections (agrupaciones)
+  createSectionFromSelection: (name: string, color: string) => void;
+  duplicateSectionById: (sectionId: string) => void;
+  removeSectionById: (sectionId: string) => void;
+
+  // Effects & transitions
+  applyEffectToClip: (clipId: string, effectId: string) => void;
+  updateEffectParameter: (
+    clipId: string,
+    effectInstanceId: string,
+    key: string,
+    value: number | string | boolean
+  ) => void;
+  toggleEffectEnabled: (clipId: string, effectInstanceId: string) => void;
+  removeEffectFromClip: (clipId: string, effectInstanceId: string) => void;
+  applyTransitionToClip: (clipId: string, transitionId: string, placement: 'in' | 'out', durationSec?: number) => void;
+  updateTransitionDuration: (clipId: string, transitionInstanceId: string, durationSec: number) => void;
+  removeTransitionFromClip: (clipId: string, transitionInstanceId: string) => void;
+
+  // Drag / trim transactions
   beginTimelineGesture: () => void;
   previewMoveClip: (clipId: string, targetTrackId: string, startTicks: Tick) => void;
   previewTrimClipLeft: (clipId: string, newStartTicks: Tick) => void;
@@ -168,7 +243,19 @@ function applyProjectMutation(
   scheduleAutosave(nextProject, get().projectFilePath);
 }
 
+const initialPrefs = usePreferencesStore.getState().preferences;
+
 export const useEditorStore = create<EditorStoreState>((set, get) => {
+  const triggerWaveformExtraction = (mediaId: string, type: MediaReference['type'], previewUrl: string | null) => {
+    if (!previewUrl || (type !== 'audio' && type !== 'video')) return;
+    void extractWaveformPeaks(mediaId, previewUrl).then((peaks) => {
+      if (!peaks) return;
+      set((state) => ({
+        waveforms: { ...state.waveforms, [mediaId]: peaks },
+      }));
+    });
+  };
+
   const ingestPickedFiles = async (pickedFiles: ReadonlyArray<PickedMediaFile>) => {
     if (pickedFiles.length === 0) return;
 
@@ -177,7 +264,6 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     );
     const newEntries: Array<{ ref: MediaReference; picked: PickedMediaFile }> = [];
     let skippedDuplicates = 0;
-    let skippedUnsupported = 0;
 
     for (const file of pickedFiles) {
       const normalized = normalizePathKey(file.path);
@@ -188,11 +274,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
 
       const detectedType = detectMediaType(file.name);
       if (!detectedType) {
-        skippedUnsupported += 1;
         get().notify(
           'error',
-          'Unsupported media format',
-          `"${file.name}" is not a supported video, audio, or image format.`
+          'Formato no compatible',
+          `"${file.name}" no es un archivo de vídeo, audio o imagen compatible.`
         );
         continue;
       }
@@ -214,7 +299,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         audioInfo: null,
         containerInfo: null,
         availability: file.readable ? 'analyzing' : 'missing',
-        availabilityError: file.readable ? null : 'File could not be read from its linked path.',
+        availabilityError: file.readable ? null : 'No se pudo leer el archivo desde la ruta vinculada.',
         thumbnailDataUrl: null,
         proxy: { enabled: false, proxyPath: null, width: null, height: null, status: 'none' },
         importedAt: new Date().toISOString(),
@@ -225,29 +310,23 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     if (skippedDuplicates > 0) {
       get().notify(
         'info',
-        'Duplicate media skipped',
-        `${skippedDuplicates} file${skippedDuplicates === 1 ? ' is' : 's are'} already linked in this project.`
+        'Duplicados omitidos',
+        `${skippedDuplicates} archivo${skippedDuplicates === 1 ? ' ya está' : 's ya están'} vinculados en este proyecto.`
       );
     }
 
-    if (newEntries.length === 0) {
-      if (skippedUnsupported === 0 && skippedDuplicates === 0) return;
-      return;
-    }
+    if (newEntries.length === 0) return;
 
-    // Add references immediately so UI stays responsive while probing runs asynchronously.
     const nextUrls = { ...get().previewUrls };
     for (const entry of newEntries) {
-      if (entry.picked.previewUrl) {
-        nextUrls[entry.ref.id] = entry.picked.previewUrl;
-      }
+      if (entry.picked.previewUrl) nextUrls[entry.ref.id] = entry.picked.previewUrl;
     }
 
     const currProject = get().project;
     historyStack.push(
       newEntries.length === 1
-        ? `Import ${newEntries[0].ref.displayName}`
-        : `Import ${newEntries.length} media files`,
+        ? `Importar ${newEntries[0].ref.displayName}`
+        : `Importar ${newEntries.length} recursos`,
       currProject
     );
 
@@ -265,9 +344,10 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     });
     scheduleAutosave(updatedProject, get().projectFilePath);
 
-    // Probe metadata & thumbnails non-blockingly per asset.
     for (const { ref, picked } of newEntries) {
       if (!picked.readable) continue;
+      triggerWaveformExtraction(ref.id, ref.type, picked.previewUrl);
+
       void inspectMediaAsset({
         name: picked.name,
         type: ref.type,
@@ -276,8 +356,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       })
         .then((result) => {
           const latest = get().project;
-          const exists = latest.media.some((m) => m.id === ref.id);
-          if (!exists) return;
+          if (!latest.media.some((m) => m.id === ref.id)) return;
 
           const hasDecodingIssue =
             result.durationTicks === null &&
@@ -303,16 +382,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
               : m
           );
 
-          set({
-            project: { ...latest, media: patchedMedia },
-          });
+          set({ project: { ...latest, media: patchedMedia } });
           scheduleAutosave({ ...latest, media: patchedMedia }, get().projectFilePath);
 
           if (hasDecodingIssue) {
             get().notify(
               'warning',
-              'Metadata unavailable',
-              `"${ref.displayName}" was linked, but could not be decoded for preview: ${result.warnings[0]}`
+              'Metadatos no disponibles',
+              `"${ref.displayName}" se vinculó, pero no pudo decodificarse: ${result.warnings[0]}`
             );
           }
         })
@@ -327,7 +404,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
                       ...m,
                       availability: 'unsupported' as const,
                       availabilityError:
-                        err instanceof Error ? err.message : 'Failed to inspect media.',
+                        err instanceof Error ? err.message : 'Error al analizar el recurso.',
                     }
                   : m
               ),
@@ -338,7 +415,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
   };
 
   return {
-    project: createNewProject(),
+    currentView: initialPrefs.openHubOnStart ? 'hub' : 'editor',
+    savedProjects: listSavedProjects(),
+
+    project: createNewProject({
+      zoomPixelsPerSecond: initialPrefs.defaultZoomPxPerSec,
+      snappingEnabled: initialPrefs.snapEnabledByDefault,
+      audioSampleRate: initialPrefs.defaultAudioSampleRate,
+    }),
     projectFilePath: null,
     isDirty: false,
     isSaving: false,
@@ -350,21 +434,58 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
     redoLabel: null,
 
     selection: { kind: 'project' },
+    selectedClipIds: [],
+    clipboardClips: [],
+
     activeLeftTab: 'media',
     playheadTicks: 0,
     isPlaying: false,
+    viewerZoom: 0,
 
     previewUrls: {},
+    waveforms: {},
     notifications: [],
     recoveryDraft: null,
 
     newProjectModalOpen: false,
-    relinkMediaId: null,
+    settingsModalOpen: false,
+    budgetModalOpen: false,
 
+    setCurrentView: (view) => set({ currentView: view, isPlaying: false }),
     setActiveLeftTab: (tab) => set({ activeLeftTab: tab }),
-    setSelection: (selection) => set({ selection }),
+    setSelection: (selection) => {
+      if (selection.kind === 'clip') {
+        set({ selection, selectedClipIds: [selection.clipId] });
+      } else if (selection.kind === 'effect') {
+        set({ selection, selectedClipIds: [selection.clipId] });
+      } else {
+        set({ selection, selectedClipIds: [] });
+      }
+    },
+
+    selectClip: (clipId, additive = false) => {
+      if (!additive) {
+        set({ selection: { kind: 'clip', clipId }, selectedClipIds: [clipId] });
+        return;
+      }
+      const prev = get().selectedClipIds;
+      const exists = prev.includes(clipId);
+      const next = exists ? prev.filter((id) => id !== clipId) : [...prev, clipId];
+      if (next.length === 0) {
+        set({ selection: { kind: 'project' }, selectedClipIds: [] });
+      } else {
+        set({
+          selection: { kind: 'clip', clipId: next[next.length - 1] },
+          selectedClipIds: next,
+        });
+      }
+    },
+
+    clearClipSelection: () => set({ selection: { kind: 'project' }, selectedClipIds: [] }),
     setNewProjectModalOpen: (open) => set({ newProjectModalOpen: open }),
-    setRelinkMediaId: (mediaId) => set({ relinkMediaId: mediaId }),
+    setSettingsModalOpen: (open) => set({ settingsModalOpen: open }),
+    setBudgetModalOpen: (open) => set({ budgetModalOpen: open }),
+    setViewerZoom: (zoom) => set({ viewerZoom: zoom }),
 
     notify: (severity, title, message) => {
       const id = createId('ntf');
@@ -372,9 +493,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         notifications: [...state.notifications.slice(-4), { id, severity, title, message }],
       }));
       if (severity !== 'error') {
-        window.setTimeout(() => {
-          get().dismissNotification(id);
-        }, 5500);
+        window.setTimeout(() => get().dismissNotification(id), 5000);
       }
     },
 
@@ -384,21 +503,34 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       }));
     },
 
+    refreshSavedProjects: () => set({ savedProjects: listSavedProjects() }),
+
     createProject: (options) => {
-      const fresh = createNewProject(options);
+      const prefs = usePreferencesStore.getState().preferences;
+      const fresh = createNewProject({
+        ...options,
+        zoomPixelsPerSecond: options.zoomPixelsPerSecond ?? prefs.defaultZoomPxPerSec,
+        snappingEnabled: options.snappingEnabled ?? prefs.snapEnabledByDefault,
+        audioSampleRate: options.audioSampleRate ?? prefs.defaultAudioSampleRate,
+      });
       historyStack.clear();
       gestureSnapshot = null;
       void clearRecoveryDraft();
+      const savedProjects = upsertSavedProject(fresh, null);
       set({
         project: fresh,
+        savedProjects,
         projectFilePath: null,
         isDirty: false,
-        lastSavedAt: null,
+        lastSavedAt: fresh.metadata.updatedAt,
         playheadTicks: 0,
         isPlaying: false,
         selection: { kind: 'project' },
+        selectedClipIds: [],
         previewUrls: {},
+        waveforms: {},
         newProjectModalOpen: false,
+        currentView: 'editor',
         ...getHistoryMeta(),
       });
     },
@@ -411,35 +543,95 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
 
         const parsed = parseProjectJson(res.content);
         if (!parsed.ok) {
-          get().notify('error', 'Could not open project', parsed.error);
+          get().notify('error', 'No se pudo abrir el proyecto', parsed.error);
           return;
         }
 
         historyStack.clear();
         gestureSnapshot = null;
         void clearRecoveryDraft();
+        const savedProjects = upsertSavedProject(parsed.project, res.filePath);
 
         set({
           project: parsed.project,
+          savedProjects,
           projectFilePath: res.filePath,
           isDirty: false,
           lastSavedAt: parsed.project.metadata.updatedAt,
           playheadTicks: 0,
           isPlaying: false,
           selection: { kind: 'project' },
+          selectedClipIds: [],
           previewUrls: {},
+          waveforms: {},
+          currentView: 'editor',
           ...getHistoryMeta(),
         });
 
         await get().verifyAllMediaAvailability();
-        get().notify('info', 'Project opened', `Loaded "${parsed.project.metadata.name}".`);
+        get().notify('info', 'Proyecto abierto', `Se cargó "${parsed.project.metadata.name}".`);
       } catch (err) {
         get().notify(
           'error',
-          'Open failed',
-          err instanceof Error ? err.message : 'Unable to read project file.'
+          'Error al abrir',
+          err instanceof Error ? err.message : 'No se pudo leer el archivo .bcut.'
         );
       }
+    },
+
+    importProjectToLibrary: async () => {
+      try {
+        const bridge = getPlatformBridge();
+        const res = await bridge.project.openDialog();
+        if (res.canceled) return;
+
+        const parsed = parseProjectJson(res.content);
+        if (!parsed.ok) {
+          get().notify('error', 'Proyecto inválido', parsed.error);
+          return;
+        }
+
+        const savedProjects = upsertSavedProject(parsed.project, res.filePath);
+        set({ savedProjects });
+        get().notify('info', 'Proyecto importado', `"${parsed.project.metadata.name}" se añadió a tus proyectos.`);
+      } catch (err) {
+        get().notify(
+          'error',
+          'Error al importar',
+          err instanceof Error ? err.message : 'No se pudo importar el archivo .bcut.'
+        );
+      }
+    },
+
+    openSavedProject: async (summary) => {
+      const loaded = loadProjectFromSummary(summary);
+      if (!loaded) {
+        get().notify('error', 'Proyecto dañado', 'No se pudo restaurar este proyecto desde el registro local.');
+        return;
+      }
+      historyStack.clear();
+      gestureSnapshot = null;
+      set({
+        project: loaded,
+        projectFilePath: summary.filePath,
+        isDirty: false,
+        lastSavedAt: summary.updatedAt,
+        playheadTicks: 0,
+        isPlaying: false,
+        selection: { kind: 'project' },
+        selectedClipIds: [],
+        previewUrls: {},
+        waveforms: {},
+        currentView: 'editor',
+        ...getHistoryMeta(),
+      });
+      await get().verifyAllMediaAvailability();
+    },
+
+    deleteProjectFromLibrary: (projectId) => {
+      const savedProjects = deleteSavedProject(projectId);
+      set({ savedProjects });
+      get().notify('info', 'Proyecto eliminado', 'El proyecto se eliminó del registro local.');
     },
 
     saveProject: async () => {
@@ -455,18 +647,20 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         const serialized = serializeProject(project);
         const res = await bridge.project.save(projectFilePath, serialized);
         await clearRecoveryDraft();
+        const savedProjects = upsertSavedProject(project, res.filePath);
         set({
+          savedProjects,
           isDirty: false,
           isSaving: false,
           lastSavedAt: res.savedAt,
         });
-        get().notify('info', 'Project saved', `Saved to ${res.filePath}.`);
+        get().notify('info', 'Proyecto guardado', `Guardado en ${res.filePath}.`);
       } catch (err) {
         set({ isSaving: false });
         get().notify(
           'error',
-          'Save failed',
-          err instanceof Error ? err.message : 'Could not save .bcut project file.'
+          'Error al guardar',
+          err instanceof Error ? err.message : 'No se pudo guardar el archivo .bcut.'
         );
       }
     },
@@ -483,38 +677,42 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
           return;
         }
         await clearRecoveryDraft();
+        const savedProjects = upsertSavedProject(project, res.filePath);
         set({
+          savedProjects,
           projectFilePath: res.filePath,
           isDirty: false,
           isSaving: false,
           lastSavedAt: res.savedAt,
         });
-        get().notify('info', 'Project saved', `Saved as ${res.filePath}.`);
+        get().notify('info', 'Proyecto guardado', `Guardado como ${res.filePath}.`);
       } catch (err) {
         set({ isSaving: false });
         get().notify(
           'error',
-          'Save As failed',
-          err instanceof Error ? err.message : 'Could not save .bcut project file.'
+          'Error al guardar',
+          err instanceof Error ? err.message : 'No se pudo guardar el archivo .bcut.'
         );
       }
     },
 
-    updateProjectSettings: (patch, name) => {
+    updateProjectSettings: (patch, name, storageLocation) => {
       const curr = get().project;
       const next: BreatheCutProject = {
         ...curr,
-        metadata: name !== undefined ? { ...curr.metadata, name } : curr.metadata,
+        metadata: {
+          ...curr.metadata,
+          ...(name !== undefined ? { name } : {}),
+          ...(storageLocation !== undefined ? { storageLocation } : {}),
+        },
         settings: { ...curr.settings, ...patch },
       };
-      applyProjectMutation(set, get, 'Update project settings', next);
+      applyProjectMutation(set, get, 'Actualizar configuración del proyecto', next);
     },
 
     checkRecovery: async () => {
       const draft = await loadRecoveryDraft();
-      if (draft) {
-        set({ recoveryDraft: draft });
-      }
+      if (draft) set({ recoveryDraft: draft });
     },
 
     restoreRecovery: async () => {
@@ -527,12 +725,14 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         isDirty: true,
         recoveryDraft: null,
         selection: { kind: 'project' },
+        selectedClipIds: [],
         playheadTicks: 0,
         isPlaying: false,
+        currentView: 'editor',
         ...getHistoryMeta(),
       });
       await get().verifyAllMediaAvailability();
-      get().notify('info', 'Draft recovered', `Restored "${draft.project.metadata.name}".`);
+      get().notify('info', 'Borrador recuperado', `Se restauró "${draft.project.metadata.name}".`);
     },
 
     discardRecovery: async () => {
@@ -549,8 +749,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       } catch (err) {
         get().notify(
           'error',
-          'Media import failed',
-          err instanceof Error ? err.message : 'Could not open media file dialog.'
+          'Error al importar recursos',
+          err instanceof Error ? err.message : 'No se pudo abrir el explorador de archivos.'
         );
       }
     },
@@ -559,7 +759,6 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       if (files.length === 0) return;
       const bridge = getPlatformBridge();
 
-      // In Electron, dropped File objects expose `.path` via Electron's File extension.
       const mapped: PickedMediaFile[] = await Promise.all(
         files.map(async (file) => {
           const nativePath = (file as File & { path?: string }).path;
@@ -605,16 +804,17 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
                   fileSizeBytes: res.sizeBytes,
                   lastModifiedMs: res.lastModifiedMs,
                   availability: res.readable ? 'analyzing' : 'missing',
-                  availabilityError: res.readable ? null : 'Selected file is not readable.',
+                  availabilityError: res.readable ? null : 'El archivo seleccionado no se puede leer.',
                 }
               : m
           ),
         };
 
-        applyProjectMutation(set, get, `Relink ${res.name}`, nextProject);
-        set({ previewUrls: nextUrls, relinkMediaId: null });
+        applyProjectMutation(set, get, `Revincular ${res.name}`, nextProject);
+        set({ previewUrls: nextUrls });
 
         if (res.readable) {
+          triggerWaveformExtraction(mediaId, target.type, res.previewUrl);
           const result = await inspectMediaAsset({
             name: res.name,
             type: target.type,
@@ -645,12 +845,12 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             },
           });
         }
-        get().notify('info', 'Media relinked', `Relinked "${res.name}".`);
+        get().notify('info', 'Recurso revinculado', `"${res.name}" vuelve a estar disponible.`);
       } catch (err) {
         get().notify(
           'error',
-          'Relink failed',
-          err instanceof Error ? err.message : 'Unable to relink media file.'
+          'Error al revincular',
+          err instanceof Error ? err.message : 'No se pudo revincular el recurso.'
         );
       }
     },
@@ -675,12 +875,13 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
             availability: 'missing' as const,
             availabilityError:
               status?.errorCode === 'BROWSER_RELINK_REQUIRED'
-                ? 'Browser sessions cannot reopen local file paths automatically. Click Relink to restore preview.'
-                : 'File was moved, renamed, deleted, or access was denied.',
+                ? 'En navegador debes revincular el archivo local para restaurar su vista previa.'
+                : 'Archivo movido, renombrado o sin permisos de lectura.',
           };
         }
         if (status.previewUrl) {
           nextUrls[media.id] = status.previewUrl;
+          triggerWaveformExtraction(media.id, media.type, status.previewUrl);
         }
         return {
           ...media,
@@ -697,8 +898,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       if (missingCount > 0) {
         get().notify(
           'warning',
-          'Offline media detected',
-          `${missingCount} linked media file${missingCount === 1 ? ' is' : 's are'} missing and must be relinked.`
+          'Recursos sin conexión',
+          `${missingCount} archivo${missingCount === 1 ? ' vinculado falta' : 's vinculados faltan'} y deben revincularse.`
         );
       }
     },
@@ -712,8 +913,8 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       if (usedCount > 0) {
         get().notify(
           'warning',
-          'Media is in use',
-          `Remove the ${usedCount} timeline clip${usedCount === 1 ? '' : 's'} using "${target.displayName}" before deleting it from the library.`
+          'Recurso en uso',
+          `Elimina primero los ${usedCount} clip${usedCount === 1 ? '' : 's'} en la línea de tiempo que usan "${target.displayName}".`
         );
         return;
       }
@@ -722,28 +923,29 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         ...curr,
         media: curr.media.filter((m) => m.id !== mediaId),
       };
-      applyProjectMutation(set, get, `Remove media ${target.displayName}`, next);
+      applyProjectMutation(set, get, `Eliminar recurso ${target.displayName}`, next);
       const currentSel = get().selection;
       if (currentSel.kind === 'media' && currentSel.mediaId === mediaId) {
         set({ selection: { kind: 'project' } });
       }
     },
 
-    addTrack: (kind) => {
+    addTrack: (kind, parentTrackId = null) => {
       const curr = get().project;
-      const newTrack = createTrack(curr.timeline.tracks, kind);
-      const nextTracks =
-        kind === 'audio'
-          ? [...curr.timeline.tracks, newTrack]
-          : [newTrack, ...curr.timeline.tracks];
+      const newTrack = createTrack(curr.timeline.tracks, kind, { parentTrackId });
+      let nextTracks: TimelineTrack[];
+      if (parentTrackId) {
+        const parentIdx = curr.timeline.tracks.findIndex((t) => t.id === parentTrackId);
+        nextTracks = [...curr.timeline.tracks];
+        nextTracks.splice(Math.max(0, parentIdx + 1), 0, newTrack);
+      } else {
+        nextTracks = kind === 'audio' ? [...curr.timeline.tracks, newTrack] : [newTrack, ...curr.timeline.tracks];
+      }
       const normalized = nextTracks.map((t, index) => ({ ...t, order: index }));
 
-      applyProjectMutation(set, get, `Add ${kind} track`, {
+      applyProjectMutation(set, get, `Añadir pista de ${kind}`, {
         ...curr,
-        timeline: {
-          ...curr.timeline,
-          tracks: normalized,
-        },
+        timeline: { ...curr.timeline, tracks: normalized },
       });
     },
 
@@ -752,21 +954,31 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       const track = curr.timeline.tracks.find((t) => t.id === trackId);
       if (!track) return;
       if (curr.timeline.tracks.length <= 1) {
-        get().notify('warning', 'Cannot remove track', 'At least one track must remain on the timeline.');
+        get().notify('warning', 'Pista requerida', 'Debe quedar al menos una pista en la línea de tiempo.');
         return;
       }
+      const removedIds = new Set(
+        curr.timeline.tracks
+          .filter((t) => t.id === trackId || t.parentTrackId === trackId)
+          .map((t) => t.id)
+      );
       const remainingTracks = curr.timeline.tracks
-        .filter((t) => t.id !== trackId)
+        .filter((t) => !removedIds.has(t.id))
         .map((t, idx) => ({ ...t, order: idx }));
-      const remainingItems = curr.timeline.items.filter((i) => i.trackId !== trackId);
+      const remainingItems = curr.timeline.items.filter((i) => !removedIds.has(i.trackId));
 
-      applyProjectMutation(set, get, `Remove track ${track.name}`, {
+      applyProjectMutation(set, get, `Eliminar pista ${track.name}`, {
         ...curr,
-        timeline: {
-          ...curr.timeline,
-          tracks: remainingTracks,
-          items: remainingItems,
-        },
+        timeline: { ...curr.timeline, tracks: remainingTracks, items: remainingItems },
+      });
+    },
+
+    moveTrackOrder: (trackId, direction) => {
+      const curr = get().project;
+      const nextTracks = reorderTrack(curr.timeline.tracks, trackId, direction);
+      applyProjectMutation(set, get, 'Reordenar pista', {
+        ...curr,
+        timeline: { ...curr.timeline, tracks: nextTracks },
       });
     },
 
@@ -779,19 +991,21 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
           tracks: curr.timeline.tracks.map((t) => (t.id === trackId ? { ...t, ...patch } : t)),
         },
       };
-      // Height adjustments don't clutter undo history; lock/mute/hide do.
-      if ('heightPx' in patch && Object.keys(patch).length === 1) {
+      if (
+        ('heightPx' in patch || 'collapsed' in patch || 'volume' in patch) &&
+        Object.keys(patch).length === 1
+      ) {
         set({ project: next });
         return;
       }
-      applyProjectMutation(set, get, 'Update track', next);
+      applyProjectMutation(set, get, 'Editar pista', next);
     },
 
     addMediaToTimeline: (mediaId, targetTrackId, startTicks) => {
       const curr = get().project;
       const media = curr.media.find((m) => m.id === mediaId);
       if (!media) {
-        get().notify('error', 'Media not found', 'Cannot add unknown media reference to timeline.');
+        get().notify('error', 'Recurso no encontrado', 'No se puede añadir un recurso inexistente.');
         return;
       }
 
@@ -801,19 +1015,19 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
 
       let nextTracks = [...curr.timeline.tracks];
       if (!track) {
-        const neededKind: TrackKind = media.type === 'audio' ? 'audio' : media.type === 'image' ? 'layer' : 'video';
+        const neededKind: TrackKind = media.type === 'audio' ? 'audio' : media.type === 'image' ? 'image' : 'video';
         track = createTrack(nextTracks, neededKind);
-        nextTracks =
-          neededKind === 'audio'
-            ? [...nextTracks, track].map((t, idx) => ({ ...t, order: idx }))
-            : [track, ...nextTracks].map((t, idx) => ({ ...t, order: idx }));
+        nextTracks = (neededKind === 'audio' ? [...nextTracks, track] : [track, ...nextTracks]).map(
+          (t, idx) => ({ ...t, order: idx })
+        );
       }
 
       if (track.locked) {
-        get().notify('warning', 'Track locked', `Unlock track "${track.name}" to add clips.`);
+        get().notify('warning', 'Pista bloqueada', `Desbloquea "${track.name}" para añadir clips.`);
         return;
       }
 
+      const prefs = usePreferencesStore.getState().preferences;
       const clipStart = startTicks ?? get().playheadTicks;
       const layerOrder = curr.timeline.items.filter((i) => i.trackId === track.id).length;
       const newClip = createClipFromMedia({
@@ -822,6 +1036,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         startTicks: clipStart,
         layerOrder,
         frameRate: curr.settings.frameRate,
+        defaultImageDurationSec: prefs.defaultImageDurationSec,
       });
 
       const next: BreatheCutProject = {
@@ -833,8 +1048,78 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         },
       };
 
-      applyProjectMutation(set, get, `Add ${media.displayName} to ${track.name}`, next);
-      set({ selection: { kind: 'clip', clipId: newClip.id } });
+      applyProjectMutation(set, get, `Añadir ${media.displayName} a ${track.name}`, next);
+      set({ selection: { kind: 'clip', clipId: newClip.id }, selectedClipIds: [newClip.id] });
+    },
+
+    addTextLayer: (textContent, targetTrackId, startTicks) => {
+      const curr = get().project;
+      let track = targetTrackId
+        ? curr.timeline.tracks.find((t) => t.id === targetTrackId) ?? null
+        : curr.timeline.tracks.find((t) => t.kind === 'text' && !t.locked) ??
+          curr.timeline.tracks.find((t) => t.kind === 'layer' && !t.locked) ??
+          null;
+
+      let nextTracks = [...curr.timeline.tracks];
+      if (!track) {
+        track = createTrack(nextTracks, 'text');
+        nextTracks = [track, ...nextTracks].map((t, idx) => ({ ...t, order: idx }));
+      }
+
+      const prefs = usePreferencesStore.getState().preferences;
+      const clip = createTextLayerClip({
+        trackId: track.id,
+        startTicks: startTicks ?? get().playheadTicks,
+        layerOrder: curr.timeline.items.filter((i) => i.trackId === track.id).length,
+        frameRate: curr.settings.frameRate,
+        textContent,
+        durationSec: prefs.defaultTextDurationSec,
+      });
+
+      applyProjectMutation(set, get, 'Añadir capa de texto', {
+        ...curr,
+        timeline: {
+          ...curr.timeline,
+          tracks: nextTracks,
+          items: [...curr.timeline.items, clip],
+        },
+      });
+      set({ selection: { kind: 'clip', clipId: clip.id }, selectedClipIds: [clip.id] });
+    },
+
+    addShapeLayer: (shapeKind, targetTrackId, startTicks) => {
+      const curr = get().project;
+      let track = targetTrackId
+        ? curr.timeline.tracks.find((t) => t.id === targetTrackId) ?? null
+        : curr.timeline.tracks.find((t) => t.kind === 'shape' && !t.locked) ??
+          curr.timeline.tracks.find((t) => t.kind === 'layer' && !t.locked) ??
+          null;
+
+      let nextTracks = [...curr.timeline.tracks];
+      if (!track) {
+        track = createTrack(nextTracks, 'shape');
+        nextTracks = [track, ...nextTracks].map((t, idx) => ({ ...t, order: idx }));
+      }
+
+      const prefs = usePreferencesStore.getState().preferences;
+      const clip = createShapeLayerClip({
+        trackId: track.id,
+        startTicks: startTicks ?? get().playheadTicks,
+        layerOrder: curr.timeline.items.filter((i) => i.trackId === track.id).length,
+        frameRate: curr.settings.frameRate,
+        shapeKind,
+        durationSec: prefs.defaultTextDurationSec,
+      });
+
+      applyProjectMutation(set, get, 'Añadir forma gráfica', {
+        ...curr,
+        timeline: {
+          ...curr.timeline,
+          tracks: nextTracks,
+          items: [...curr.timeline.items, clip],
+        },
+      });
+      set({ selection: { kind: 'clip', clipId: clip.id }, selectedClipIds: [clip.id] });
     },
 
     removeClip: (clipId) => {
@@ -842,7 +1127,7 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
       const clip = curr.timeline.items.find((i) => i.id === clipId);
       if (!clip) return;
       if (clip.locked) {
-        get().notify('warning', 'Clip locked', 'Unlock this clip before removing it.');
+        get().notify('warning', 'Clip bloqueado', 'Desbloquea este clip antes de eliminarlo.');
         return;
       }
       const next: BreatheCutProject = {
@@ -850,19 +1135,60 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         timeline: {
           ...curr.timeline,
           items: curr.timeline.items.filter((i) => i.id !== clipId),
+          sections: (curr.timeline.sections ?? [])
+            .map((s) => ({ ...s, clipIds: s.clipIds.filter((id) => id !== clipId) }))
+            .filter((s) => s.clipIds.length > 0),
         },
       };
-      applyProjectMutation(set, get, `Remove clip ${clip.name}`, next);
+      applyProjectMutation(set, get, `Eliminar clip ${clip.name}`, next);
       const currentSel = get().selection;
-      if (currentSel.kind === 'clip' && currentSel.clipId === clipId) {
-        set({ selection: { kind: 'project' } });
+      const nextSelectedIds = get().selectedClipIds.filter((id) => id !== clipId);
+      set({
+        selectedClipIds: nextSelectedIds,
+        selection:
+          (currentSel.kind === 'clip' || currentSel.kind === 'effect') && currentSel.clipId === clipId
+            ? { kind: 'project' }
+            : currentSel,
+      });
+    },
+
+    removeSelectedClips: () => {
+      const ids = get().selectedClipIds;
+      if (ids.length === 0) return;
+      const curr = get().project;
+      const idSet = new Set(ids);
+      const locked = curr.timeline.items.filter((i) => idSet.has(i.id) && i.locked);
+      if (locked.length === ids.length) {
+        get().notify('warning', 'Clips bloqueados', 'Los clips seleccionados están bloqueados.');
+        return;
       }
+      const removable = new Set(
+        curr.timeline.items.filter((i) => idSet.has(i.id) && !i.locked).map((i) => i.id)
+      );
+      const next: BreatheCutProject = {
+        ...curr,
+        timeline: {
+          ...curr.timeline,
+          items: curr.timeline.items.filter((i) => !removable.has(i.id)),
+          sections: (curr.timeline.sections ?? [])
+            .map((s) => ({ ...s, clipIds: s.clipIds.filter((id) => !removable.has(id)) }))
+            .filter((s) => s.clipIds.length > 0),
+        },
+      };
+      applyProjectMutation(
+        set,
+        get,
+        removable.size === 1 ? 'Eliminar clip' : `Eliminar ${removable.size} clips`,
+        next
+      );
+      set({ selection: { kind: 'project' }, selectedClipIds: [] });
     },
 
     splitClipAtPlayhead: (clipId) => {
       const curr = get().project;
       const sel = get().selection;
-      const targetId = clipId ?? (sel.kind === 'clip' ? sel.clipId : null);
+      const targetId =
+        clipId ?? (sel.kind === 'clip' || sel.kind === 'effect' ? sel.clipId : null);
       if (!targetId) return;
       const nextTimeline = splitTimelineItemAtTick(
         curr.timeline,
@@ -871,10 +1197,73 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         curr.settings.frameRate
       );
       if (nextTimeline === curr.timeline) {
-        get().notify('info', 'Cannot split here', 'Move the playhead inside the selected clip bounds to split.');
+        get().notify('info', 'No se puede dividir aquí', 'Coloca el cabezal dentro del clip seleccionado.');
         return;
       }
-      applyProjectMutation(set, get, 'Split clip', { ...curr, timeline: nextTimeline });
+      applyProjectMutation(set, get, 'Dividir clip', { ...curr, timeline: nextTimeline });
+    },
+
+    copySelectedClips: () => {
+      const ids = new Set(get().selectedClipIds);
+      const items = get().project.timeline.items.filter((i) => ids.has(i.id));
+      if (items.length === 0) return;
+      set({ clipboardClips: items });
+      get().notify(
+        'info',
+        'Copiado al portapapeles',
+        `${items.length} clip${items.length === 1 ? '' : 's'} listo${items.length === 1 ? '' : 's'} para pegar.`
+      );
+    },
+
+    cutSelectedClips: () => {
+      const ids = new Set(get().selectedClipIds);
+      const items = get().project.timeline.items.filter((i) => ids.has(i.id) && !i.locked);
+      if (items.length === 0) return;
+      set({ clipboardClips: items });
+      get().removeSelectedClips();
+    },
+
+    pasteClipsAtPlayhead: () => {
+      const { clipboardClips, playheadTicks, project } = get();
+      if (clipboardClips.length === 0) return;
+      const minStart = Math.min(...clipboardClips.map((c) => c.startTicks));
+      const pasted = clipboardClips.map((clip) =>
+        cloneTimelineItem(
+          clip,
+          snapTicksToFrame(playheadTicks + (clip.startTicks - minStart), project.settings.frameRate),
+          null
+        )
+      );
+      applyProjectMutation(set, get, `Pegar ${pasted.length} clip(s)`, {
+        ...project,
+        timeline: {
+          ...project.timeline,
+          items: [...project.timeline.items, ...pasted],
+        },
+      });
+      set({
+        selectedClipIds: pasted.map((p) => p.id),
+        selection: { kind: 'clip', clipId: pasted[0].id },
+      });
+    },
+
+    duplicateSelectedClips: () => {
+      const { selectedClipIds, project } = get();
+      if (selectedClipIds.length === 0) return;
+      const { timeline, newClipIds } = duplicateTimelineItems(
+        project.timeline,
+        selectedClipIds,
+        project.settings.frameRate
+      );
+      if (newClipIds.length === 0) return;
+      applyProjectMutation(set, get, `Duplicar ${newClipIds.length} clip(s)`, {
+        ...project,
+        timeline,
+      });
+      set({
+        selectedClipIds: newClipIds,
+        selection: { kind: 'clip', clipId: newClipIds[0] },
+      });
     },
 
     updateClip: (clipId, patch, recordUndoLabel) => {
@@ -894,6 +1283,218 @@ export const useEditorStore = create<EditorStoreState>((set, get) => {
         set({ project: next, isDirty: true });
         scheduleAutosave(next, get().projectFilePath);
       }
+    },
+
+    createSectionFromSelection: (name, color) => {
+      const { selectedClipIds, project } = get();
+      if (selectedClipIds.length === 0) {
+        get().notify('info', 'Selecciona clips', 'Selecciona uno o más clips para agruparlos en una sección.');
+        return;
+      }
+      const { timeline, section } = createSectionFromClips(project.timeline, selectedClipIds, name, color);
+      if (!section) return;
+      applyProjectMutation(set, get, `Crear sección "${section.name}"`, {
+        ...project,
+        timeline,
+      });
+      get().notify('info', 'Sección creada', `"${section.name}" agrupa ${section.clipIds.length} clip(s).`);
+    },
+
+    duplicateSectionById: (sectionId) => {
+      const curr = get().project;
+      const { timeline, newSection, newClipIds } = duplicateSection(
+        curr.timeline,
+        sectionId,
+        curr.settings.frameRate
+      );
+      if (!newSection) return;
+      applyProjectMutation(set, get, `Duplicar sección "${newSection.name}"`, {
+        ...curr,
+        timeline,
+      });
+      set({
+        selectedClipIds: newClipIds,
+        selection: newClipIds[0] ? { kind: 'clip', clipId: newClipIds[0] } : { kind: 'project' },
+      });
+      get().notify(
+        'info',
+        'Sección duplicada',
+        `Se creó "${newSection.name}" de forma completamente independiente.`
+      );
+    },
+
+    removeSectionById: (sectionId) => {
+      const curr = get().project;
+      applyProjectMutation(set, get, 'Desagrupar sección', {
+        ...curr,
+        timeline: {
+          ...curr.timeline,
+          sections: (curr.timeline.sections ?? []).filter((s) => s.id !== sectionId),
+          items: curr.timeline.items.map((item) =>
+            item.sectionId === sectionId ? { ...item, sectionId: null } : item
+          ),
+        },
+      });
+    },
+
+    applyEffectToClip: (clipId, effectId) => {
+      const def = getCatalogItem(effectId);
+      if (!def) return;
+      if (!def.implemented) {
+        get().notify(
+          'info',
+          'Efecto pendiente',
+          `"${def.name}" está marcado como pendiente en esta versión y no se aplicó.`
+        );
+        return;
+      }
+
+      const curr = get().project;
+      const clip = curr.timeline.items.find((i) => i.id === clipId);
+      if (!clip) return;
+      if (clip.locked) {
+        get().notify('warning', 'Clip bloqueado', 'Desbloquea el clip para aplicar efectos.');
+        return;
+      }
+
+      const instanceId = createId('fx');
+      const nextItems = curr.timeline.items.map((item) =>
+        item.id === clipId
+          ? applyEffectInstance(item, {
+              id: instanceId,
+              effectId,
+              enabled: true,
+              parameters: createDefaultParams(def),
+            })
+          : item
+      );
+
+      applyProjectMutation(set, get, `Aplicar ${def.name}`, {
+        ...curr,
+        timeline: { ...curr.timeline, items: nextItems },
+      });
+      set({ selection: { kind: 'effect', clipId, effectId: instanceId }, selectedClipIds: [clipId] });
+    },
+
+    updateEffectParameter: (clipId, effectInstanceId, key, value) => {
+      const curr = get().project;
+      const nextItems = curr.timeline.items.map((item) =>
+        item.id === clipId
+          ? {
+              ...item,
+              effects: item.effects.map((fx) =>
+                fx.id === effectInstanceId
+                  ? { ...fx, parameters: { ...fx.parameters, [key]: value } }
+                  : fx
+              ),
+            }
+          : item
+      );
+      const next = { ...curr, timeline: { ...curr.timeline, items: nextItems } };
+      set({ project: next, isDirty: true });
+      scheduleAutosave(next, get().projectFilePath);
+    },
+
+    toggleEffectEnabled: (clipId, effectInstanceId) => {
+      const curr = get().project;
+      const nextItems = curr.timeline.items.map((item) =>
+        item.id === clipId
+          ? {
+              ...item,
+              effects: item.effects.map((fx) =>
+                fx.id === effectInstanceId ? { ...fx, enabled: !fx.enabled } : fx
+              ),
+            }
+          : item
+      );
+      applyProjectMutation(set, get, 'Alternar efecto', {
+        ...curr,
+        timeline: { ...curr.timeline, items: nextItems },
+      });
+    },
+
+    removeEffectFromClip: (clipId, effectInstanceId) => {
+      const curr = get().project;
+      const nextItems = curr.timeline.items.map((item) =>
+        item.id === clipId
+          ? { ...item, effects: item.effects.filter((fx) => fx.id !== effectInstanceId) }
+          : item
+      );
+      applyProjectMutation(set, get, 'Eliminar efecto', {
+        ...curr,
+        timeline: { ...curr.timeline, items: nextItems },
+      });
+      set({ selection: { kind: 'clip', clipId }, selectedClipIds: [clipId] });
+    },
+
+    applyTransitionToClip: (clipId, transitionId, placement, durationSec) => {
+      const def = getCatalogItem(transitionId);
+      if (!def || !def.implemented) return;
+
+      const curr = get().project;
+      const clip = curr.timeline.items.find((i) => i.id === clipId);
+      if (!clip || clip.type === 'audio') return;
+
+      const defaultDur = usePreferencesStore.getState().preferences.defaultTransitionDurationSec;
+      const durTicks = Math.min(
+        Math.round(clip.durationTicks * 0.5),
+        secondsToTicks(durationSec ?? defaultDur)
+      );
+
+      const nextItems = curr.timeline.items.map((item) =>
+        item.id === clipId
+          ? applyTransitionInstance(item, {
+              id: createId('tr'),
+              transitionId,
+              placement,
+              durationTicks: Math.max(1, durTicks),
+            })
+          : item
+      );
+
+      applyProjectMutation(set, get, `Aplicar transición ${def.name}`, {
+        ...curr,
+        timeline: { ...curr.timeline, items: nextItems },
+      });
+      set({ selection: { kind: 'clip', clipId }, selectedClipIds: [clipId] });
+    },
+
+    updateTransitionDuration: (clipId, transitionInstanceId, durationSec) => {
+      const curr = get().project;
+      const nextItems = curr.timeline.items.map((item) =>
+        item.id === clipId
+          ? {
+              ...item,
+              transitions: item.transitions.map((tr) =>
+                tr.id === transitionInstanceId
+                  ? {
+                      ...tr,
+                      durationTicks: Math.max(
+                        secondsToTicks(0.1),
+                        Math.min(item.durationTicks, secondsToTicks(durationSec))
+                      ),
+                    }
+                  : tr
+              ),
+            }
+          : item
+      );
+      const next = { ...curr, timeline: { ...curr.timeline, items: nextItems } };
+      set({ project: next, isDirty: true });
+      scheduleAutosave(next, get().projectFilePath);
+    },
+
+    removeTransitionFromClip: (clipId, transitionInstanceId) => {
+      const curr = get().project;
+      const nextItems = curr.timeline.items.map((item) =>
+        item.id === clipId
+          ? { ...item, transitions: item.transitions.filter((tr) => tr.id !== transitionInstanceId) }
+          : item
+      );
+      applyProjectMutation(set, get, 'Eliminar transición', {
+        ...curr,
+        timeline: { ...curr.timeline, items: nextItems },
+      });
     },
 
     beginTimelineGesture: () => {

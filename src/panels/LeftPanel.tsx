@@ -1,34 +1,45 @@
 import { useMemo, useState, type DragEvent } from 'react';
 import {
   AlertTriangle,
+  Circle,
   Film,
   Image as ImageIcon,
   Layers,
   Link2,
   Loader2,
+  Minus,
   Music,
   Plus,
   Search,
+  Shapes,
   SlidersHorizontal,
+  Square,
   Trash2,
   Type,
   UploadCloud,
 } from 'lucide-react';
 import { formatShortDuration } from '../core/timeline/timebase';
+import {
+  EFFECT_CATEGORIES,
+  EFFECTS_CATALOG,
+  type EffectCategoryId,
+} from '../engines/effects/EffectsEngine';
 import { useEditorStore, type LeftPanelTab } from '../stores/editorStore';
+import { usePreferencesStore } from '../stores/preferencesStore';
 import type { MediaReference, MediaType } from '../types/media';
 
 const NAV_TABS: ReadonlyArray<{ id: LeftPanelTab; label: string; icon: typeof Film }> = [
-  { id: 'media', label: 'Media', icon: Film },
-  { id: 'effects', label: 'Effects', icon: SlidersHorizontal },
-  { id: 'transitions', label: 'Transitions', icon: Layers },
-  { id: 'text', label: 'Text', icon: Type },
+  { id: 'media', label: 'Recursos', icon: Film },
+  { id: 'effects', label: 'Efectos', icon: SlidersHorizontal },
+  { id: 'transitions', label: 'Transic.', icon: Layers },
+  { id: 'text', label: 'Texto', icon: Type },
+  { id: 'shapes', label: 'Formas', icon: Shapes },
 ];
 
 function MediaTypeIcon({ type }: { type: MediaType }) {
-  if (type === 'audio') return <Music className="w-4 h-4 text-[#6EB5A3]" />;
-  if (type === 'image') return <ImageIcon className="w-4 h-4 text-[#A798D6]" />;
-  return <Film className="w-4 h-4 text-[#78A6E8]" />;
+  if (type === 'audio') return <Music className="w-4 h-4 text-[#10B981]" />;
+  if (type === 'image') return <ImageIcon className="w-4 h-4 text-[#8B5CF6]" />;
+  return <Film className="w-4 h-4 text-[#3B82F6]" />;
 }
 
 export function LeftPanel() {
@@ -40,12 +51,22 @@ export function LeftPanel() {
   const importMediaFromDialog = useEditorStore((s) => s.importMediaFromDialog);
   const importMediaFromFiles = useEditorStore((s) => s.importMediaFromFiles);
   const addMediaToTimeline = useEditorStore((s) => s.addMediaToTimeline);
+  const addTextLayer = useEditorStore((s) => s.addTextLayer);
+  const addShapeLayer = useEditorStore((s) => s.addShapeLayer);
   const relinkMedia = useEditorStore((s) => s.relinkMedia);
   const removeMediaReference = useEditorStore((s) => s.removeMediaReference);
+  const applyEffectToClip = useEditorStore((s) => s.applyEffectToClip);
+  const applyTransitionToClip = useEditorStore((s) => s.applyTransitionToClip);
+  const showThumbs = usePreferencesStore((s) => s.preferences.showThumbnailsInLibrary);
 
   const [filterType, setFilterType] = useState<'all' | MediaType>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [effectCategory, setEffectCategory] = useState<EffectCategoryId | 'all'>('all');
+  const [transitionPlacement, setTransitionPlacement] = useState<'in' | 'out'>('in');
   const [isDragOver, setIsDragOver] = useState(false);
+
+  const selectedClipId =
+    selection.kind === 'clip' || selection.kind === 'effect' ? selection.clipId : null;
 
   const filteredMedia = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -56,6 +77,21 @@ export function LeftPanel() {
     });
   }, [media, filterType, searchQuery]);
 
+  const filteredEffects = useMemo(
+    () =>
+      EFFECTS_CATALOG.filter((item) => {
+        if (item.kind !== 'effect') return false;
+        if (effectCategory !== 'all' && item.category !== effectCategory) return false;
+        return true;
+      }),
+    [effectCategory]
+  );
+
+  const transitions = useMemo(
+    () => EFFECTS_CATALOG.filter((item) => item.kind === 'transition'),
+    []
+  );
+
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -65,17 +101,17 @@ export function LeftPanel() {
     }
   };
 
-  const handleItemDragStart = (e: DragEvent<HTMLDivElement>, item: MediaReference) => {
+  const handleMediaDragStart = (e: DragEvent<HTMLDivElement>, item: MediaReference) => {
     e.dataTransfer.setData('application/x-breathecut-media-id', item.id);
     e.dataTransfer.effectAllowed = 'copy';
   };
 
   return (
-    <aside className="w-[292px] shrink-0 flex bg-[#14161B] border-r border-[#252932] min-h-0">
-      {/* Compact vertical navigation rail */}
+    <aside className="w-[300px] shrink-0 flex bg-[var(--bc-bg-panel)] border-r border-[var(--bc-border)] min-h-0">
+      {/* Compact navigation rail */}
       <nav
-        aria-label="Workspace tools"
-        className="w-[64px] shrink-0 flex flex-col items-center gap-1 py-2 bg-[#111317] border-r border-[#252932]"
+        aria-label="Herramientas"
+        className="w-[62px] shrink-0 flex flex-col items-center gap-1 py-2 bg-[var(--bc-bg-rail)] border-r border-[var(--bc-border)]"
       >
         {NAV_TABS.map(({ id, label, icon: Icon }) => {
           const active = activeTab === id;
@@ -86,60 +122,64 @@ export function LeftPanel() {
               onClick={() => setActiveTab(id)}
               className={`w-[52px] py-2 rounded flex flex-col items-center gap-1 transition-colors ${
                 active
-                  ? 'bg-[#232730] text-[#ECEDF0]'
-                  : 'text-[#6E7585] hover:text-[#A1A7B3] hover:bg-[#1B1E25]'
+                  ? 'bg-[var(--bc-bg-hover)] text-[var(--bc-text-primary)]'
+                  : 'text-[var(--bc-text-muted)] hover:text-[var(--bc-text-primary)] hover:bg-[var(--bc-bg-elevated)]'
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span className="text-[10.5px] font-medium leading-none">{label}</span>
+              <span className="text-[10px] font-medium leading-none">{label}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Active drawer content */}
+      {/* Active drawer */}
       <div className="flex-1 min-w-0 flex flex-col min-h-0">
         {activeTab === 'media' && (
           <>
-            <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-[#252932] shrink-0">
-              <h2 className="font-display text-[13px] font-semibold text-[#ECEDF0]">
-                Media
-              </h2>
+            <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-[var(--bc-border)] shrink-0">
+              <h2 className="font-display text-[13px] font-semibold">Recursos</h2>
               <button
                 type="button"
                 onClick={() => void importMediaFromDialog()}
-                className="flex items-center gap-1 h-7 px-2.5 rounded text-[12px] font-medium bg-[#3B82F6] text-white hover:bg-[#2563EB] transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 h-7 px-2.5 rounded text-[12px] font-medium text-white whitespace-nowrap shrink-0"
+                style={{ backgroundColor: 'var(--bc-accent)' }}
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Import</span>
+                <span>Importar</span>
               </button>
             </div>
 
             {media.length > 0 && (
-              <div className="px-3 pt-2.5 pb-2 space-y-2 border-b border-[#1D2027] shrink-0">
+              <div className="px-3 pt-2.5 pb-2 space-y-2 border-b border-[var(--bc-border-subtle)] shrink-0">
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#6E7585] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-[var(--bc-text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter media"
-                    className="w-full h-7 pl-8 pr-2.5 rounded bg-[#0E0F12] border border-[#252932] text-[12px] text-[#ECEDF0] placeholder-[#6E7585] focus:border-[#3B82F6] focus:outline-none"
+                    placeholder="Buscar recurso…"
+                    className="w-full h-7 pl-8 pr-2.5 rounded bg-[var(--bc-bg-input)] border border-[var(--bc-border)] text-[12px] focus:border-[var(--bc-accent)] focus:outline-none"
                   />
                 </div>
-                <div className="flex items-center gap-1">
-                  {(['all', 'video', 'audio', 'image'] as const).map((kind) => (
+                <div className="flex items-center gap-1 flex-wrap">
+                  {([
+                    ['all', 'Todo'],
+                    ['video', 'Vídeo'],
+                    ['audio', 'Audio'],
+                    ['image', 'Imagen'],
+                  ] as const).map(([kind, label]) => (
                     <button
                       key={kind}
                       type="button"
                       onClick={() => setFilterType(kind)}
-                      className={`px-2 py-1 rounded text-[11px] font-medium capitalize transition-colors ${
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                         filterType === kind
-                          ? 'bg-[#232730] text-[#ECEDF0]'
-                          : 'text-[#6E7585] hover:text-[#A1A7B3]'
+                          ? 'bg-[var(--bc-bg-hover)] text-[var(--bc-text-primary)]'
+                          : 'text-[var(--bc-text-muted)] hover:text-[var(--bc-text-primary)]'
                       }`}
                     >
-                      {kind}
+                      {label}
                     </button>
                   ))}
                 </div>
@@ -148,110 +188,109 @@ export function LeftPanel() {
 
             <div
               className={`flex-1 min-h-0 overflow-y-auto p-3 transition-colors ${
-                isDragOver ? 'bg-[#1B2433] outline-1 outline-dashed outline-[#3B82F6] -outline-offset-4' : ''
+                isDragOver
+                  ? 'bg-[var(--bc-accent-soft)] outline-1 outline-dashed outline-[var(--bc-accent)] -outline-offset-4'
+                  : ''
               }`}
               onDragOver={(e) => {
                 e.preventDefault();
                 if (!isDragOver) setIsDragOver(true);
               }}
               onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                  setIsDragOver(false);
-                }
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setIsDragOver(false);
               }}
               onDrop={handleDrop}
             >
               {media.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center px-3">
-                  <UploadCloud className="w-7 h-7 text-[#6E7585] mb-3 stroke-[1.5]" />
-                  <p className="text-[13px] font-medium text-[#ECEDF0]">
-                    No linked media yet
-                  </p>
-                  <p className="text-[12px] text-[#6E7585] mt-1 leading-relaxed">
-                    Import video, audio, or image files, or drop them here. Files stay linked in their original location.
+                  <UploadCloud className="w-7 h-7 text-[var(--bc-text-muted)] mb-3 stroke-[1.5]" />
+                  <p className="text-[13px] font-medium">Sin recursos importados</p>
+                  <p className="text-[12px] text-[var(--bc-text-muted)] mt-1 leading-relaxed">
+                    Importa vídeos, imágenes o audio, o arrástralos aquí. Los archivos permanecen vinculados en su carpeta original.
                   </p>
                   <button
                     type="button"
                     onClick={() => void importMediaFromDialog()}
-                    className="mt-4 h-8 px-3.5 rounded text-[12px] font-medium bg-[#1B1E25] text-[#ECEDF0] border border-[#2C313C] hover:bg-[#232730] transition-colors"
+                    className="mt-4 h-8 px-3.5 rounded text-[12px] font-medium bg-[var(--bc-bg-elevated)] border border-[var(--bc-border-strong)] hover:bg-[var(--bc-bg-hover)]"
                   >
-                    Choose Files
+                    Explorar archivos
                   </button>
                 </div>
               ) : filteredMedia.length === 0 ? (
-                <p className="text-[12px] text-[#6E7585] text-center py-8">
-                  No media matches your filter.
+                <p className="text-[12px] text-[var(--bc-text-muted)] text-center py-8">
+                  Ningún recurso coincide con la búsqueda.
                 </p>
               ) : (
                 <div className="space-y-1.5">
                   {filteredMedia.map((item) => {
-                    const selected =
-                      selection.kind === 'media' && selection.mediaId === item.id;
+                    const selected = selection.kind === 'media' && selection.mediaId === item.id;
                     const isMissing = item.availability === 'missing';
                     const isUnsupported = item.availability === 'unsupported';
                     const isAnalyzing = item.availability === 'analyzing';
 
                     const metaParts: string[] = [];
-                    if (item.width && item.height) {
-                      metaParts.push(`${item.width}×${item.height}`);
-                    }
-                    if (item.durationTicks) {
-                      metaParts.push(formatShortDuration(item.durationTicks));
-                    }
-                    if (item.containerInfo?.format) {
-                      metaParts.push(item.containerInfo.format);
-                    }
+                    if (item.width && item.height) metaParts.push(`${item.width}×${item.height}`);
+                    if (item.durationTicks) metaParts.push(formatShortDuration(item.durationTicks));
+                    if (item.containerInfo?.format) metaParts.push(item.containerInfo.format);
 
                     return (
                       <div
                         key={item.id}
                         draggable={!isMissing}
-                        onDragStart={(e) => handleItemDragStart(e, item)}
+                        onDragStart={(e) => handleMediaDragStart(e, item)}
                         onClick={() => setSelection({ kind: 'media', mediaId: item.id })}
                         onDoubleClick={() => addMediaToTimeline(item.id)}
-                        className={`group rounded-md border p-2 transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-[#1D2430] border-[#3B82F6]/70'
+                        className="rounded-md border p-2 transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: selected
+                            ? 'var(--bc-accent-soft)'
                             : isMissing
-                              ? 'bg-[#1E1416] border-[#663036]'
-                              : 'bg-[#181A20] border-[#252932] hover:border-[#343A47]'
-                        }`}
+                              ? 'var(--bc-danger-bg)'
+                              : 'var(--bc-bg-elevated)',
+                          borderColor: selected
+                            ? 'var(--bc-accent)'
+                            : isMissing
+                              ? 'var(--bc-danger-border)'
+                              : 'var(--bc-border)',
+                        }}
                       >
                         <div className="flex items-start gap-2.5">
-                          <div className="w-12 h-9 shrink-0 rounded overflow-hidden bg-[#0E0F12] border border-[#252932] flex items-center justify-center">
-                            {item.thumbnailDataUrl ? (
+                          <div className="w-12 h-9 shrink-0 rounded overflow-hidden bg-[var(--bc-bg-stage)] border border-[var(--bc-border)] flex items-center justify-center">
+                            {showThumbs && item.thumbnailDataUrl ? (
                               <img
                                 src={item.thumbnailDataUrl}
                                 alt={item.displayName}
                                 className="w-full h-full object-cover"
                               />
                             ) : isAnalyzing ? (
-                              <Loader2 className="w-3.5 h-3.5 text-[#6E7585] animate-spin" />
+                              <Loader2 className="w-3.5 h-3.5 text-[var(--bc-text-muted)] animate-spin" />
                             ) : (
                               <MediaTypeIcon type={item.type} />
                             )}
                           </div>
 
                           <div className="min-w-0 flex-1">
-                            <p
-                              className="text-[12px] font-medium text-[#ECEDF0] truncate"
-                              title={item.displayName}
-                            >
+                            <p className="text-[12px] font-medium truncate" title={item.displayName}>
                               {item.displayName}
                             </p>
-
-                            <div className="flex items-center flex-wrap gap-x-1.5 text-[11px] text-[#6E7585] tabular-nums mt-0.5">
-                              {isAnalyzing && <span>Analyzing</span>}
+                            <div className="flex items-center flex-wrap gap-x-1.5 text-[11px] text-[var(--bc-text-muted)] tabular-nums mt-0.5">
+                              {isAnalyzing && <span>Analizando…</span>}
                               {isMissing && (
-                                <span className="inline-flex items-center gap-1 text-[#F5A3AA]">
+                                <span
+                                  className="inline-flex items-center gap-1"
+                                  style={{ color: 'var(--bc-danger-text)' }}
+                                >
                                   <AlertTriangle className="w-3 h-3" />
-                                  Missing
+                                  Sin conexión
                                 </span>
                               )}
                               {isUnsupported && (
-                                <span className="inline-flex items-center gap-1 text-[#E5B567]">
+                                <span
+                                  className="inline-flex items-center gap-1"
+                                  style={{ color: 'var(--bc-warn-text)' }}
+                                >
                                   <AlertTriangle className="w-3 h-3" />
-                                  Unsupported
+                                  No compatible
                                 </span>
                               )}
                               {!isAnalyzing && metaParts.length > 0 && (
@@ -261,7 +300,7 @@ export function LeftPanel() {
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-1 mt-2 pt-1.5 border-t border-[#252932]/70">
+                        <div className="flex items-center justify-between gap-1 mt-2 pt-1.5 border-t border-[var(--bc-border-subtle)]">
                           {isMissing ? (
                             <button
                               type="button"
@@ -269,10 +308,11 @@ export function LeftPanel() {
                                 e.stopPropagation();
                                 void relinkMedia(item.id);
                               }}
-                              className="flex items-center gap-1 text-[11px] font-medium text-[#F5A3AA] hover:text-white transition-colors"
+                              className="flex items-center gap-1 text-[11px] font-medium"
+                              style={{ color: 'var(--bc-danger-text)' }}
                             >
                               <Link2 className="w-3 h-3" />
-                              <span>Relink file</span>
+                              <span>Revincular</span>
                             </button>
                           ) : (
                             <button
@@ -281,10 +321,10 @@ export function LeftPanel() {
                                 e.stopPropagation();
                                 addMediaToTimeline(item.id);
                               }}
-                              className="flex items-center gap-1 text-[11px] font-medium text-[#A1A7B3] hover:text-[#ECEDF0] transition-colors"
+                              className="flex items-center gap-1 text-[11px] font-medium text-[var(--bc-text-secondary)] hover:text-[var(--bc-text-primary)]"
                             >
                               <Plus className="w-3 h-3" />
-                              <span>Add to timeline</span>
+                              <span>Añadir a pista</span>
                             </button>
                           )}
 
@@ -294,9 +334,9 @@ export function LeftPanel() {
                               e.stopPropagation();
                               removeMediaReference(item.id);
                             }}
-                            title="Remove from media library"
-                            aria-label={`Remove ${item.displayName}`}
-                            className="h-5 w-5 flex items-center justify-center rounded text-[#6E7585] hover:text-[#F5A3AA] hover:bg-[#2A1B1E] transition-colors"
+                            title="Quitar del proyecto"
+                            aria-label={`Eliminar ${item.displayName}`}
+                            className="h-5 w-5 flex items-center justify-center rounded text-[var(--bc-text-muted)] hover:text-[var(--bc-danger-text)]"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -311,49 +351,195 @@ export function LeftPanel() {
         )}
 
         {activeTab === 'effects' && (
-          <div className="flex-1 flex flex-col">
-            <div className="px-3 py-2.5 border-b border-[#252932]">
-              <h2 className="font-display text-[13px] font-semibold text-[#ECEDF0]">Effects</h2>
+          <>
+            <div className="px-3 py-2.5 border-b border-[var(--bc-border)] shrink-0 space-y-2">
+              <h2 className="font-display text-[13px] font-semibold">Efectos</h2>
+              <select
+                value={effectCategory}
+                onChange={(e) => setEffectCategory(e.target.value as EffectCategoryId | 'all')}
+                className="w-full h-7 px-2 rounded bg-[var(--bc-bg-input)] border border-[var(--bc-border)] text-[11.5px]"
+              >
+                <option value="all">Todas las categorías</option>
+                {EFFECT_CATEGORIES.filter((c) => c.id !== 'transition').map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div className="p-4 space-y-2">
-              <p className="text-[12.5px] font-medium text-[#A1A7B3]">
-                Scheduled for a future release
-              </p>
-              <p className="text-[12px] text-[#6E7585] leading-relaxed">
-                The effects engine interface is initialized, and the timeline item schema already reserves effect stacks. GPU shader effects are not yet included in BreatheCut 0.1.
-              </p>
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1.5">
+              {!selectedClipId && (
+                <p className="text-[11.5px] text-[var(--bc-text-muted)] pb-2">
+                  Selecciona un clip o arrastra un efecto disponible sobre la línea de tiempo.
+                </p>
+              )}
+              {filteredEffects.map((fx) => (
+                <div
+                  key={fx.id}
+                  draggable={fx.implemented}
+                  onDragStart={(e) => {
+                    if (!fx.implemented) return;
+                    e.dataTransfer.setData('application/x-breathecut-effect-id', fx.id);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  className="p-2.5 rounded-md border border-[var(--bc-border)] bg-[var(--bc-bg-elevated)] space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[12px] font-medium leading-tight">{fx.name}</span>
+                    <span
+                      className="text-[10.5px] shrink-0"
+                      style={{ color: fx.implemented ? 'var(--bc-ok-text)' : 'var(--bc-warn-text)' }}
+                    >
+                      {fx.implemented ? 'Disponible' : 'Pendiente'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--bc-text-muted)] leading-snug">
+                    {fx.description}
+                  </p>
+                  {fx.implemented && (
+                    <button
+                      type="button"
+                      disabled={!selectedClipId}
+                      onClick={() => selectedClipId && applyEffectToClip(selectedClipId, fx.id)}
+                      className="h-6 px-2 rounded text-[11px] font-medium border border-[var(--bc-border-strong)] hover:bg-[var(--bc-bg-hover)] disabled:opacity-40"
+                    >
+                      Aplicar al clip
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
-          </div>
+          </>
         )}
 
         {activeTab === 'transitions' && (
-          <div className="flex-1 flex flex-col">
-            <div className="px-3 py-2.5 border-b border-[#252932]">
-              <h2 className="font-display text-[13px] font-semibold text-[#ECEDF0]">Transitions</h2>
+          <>
+            <div className="px-3 py-2.5 border-b border-[var(--bc-border)] shrink-0 space-y-2">
+              <h2 className="font-display text-[13px] font-semibold">Transiciones</h2>
+              <div className="flex gap-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setTransitionPlacement('in')}
+                  className={`flex-1 h-7 rounded font-medium border ${
+                    transitionPlacement === 'in'
+                      ? 'border-[var(--bc-accent)] bg-[var(--bc-accent-soft)]'
+                      : 'border-[var(--bc-border)] text-[var(--bc-text-secondary)]'
+                  }`}
+                >
+                  Entrada
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTransitionPlacement('out')}
+                  className={`flex-1 h-7 rounded font-medium border ${
+                    transitionPlacement === 'out'
+                      ? 'border-[var(--bc-accent)] bg-[var(--bc-accent-soft)]'
+                      : 'border-[var(--bc-border)] text-[var(--bc-text-secondary)]'
+                  }`}
+                >
+                  Salida
+                </button>
+              </div>
             </div>
-            <div className="p-4 space-y-2">
-              <p className="text-[12.5px] font-medium text-[#A1A7B3]">
-                Scheduled for a future release
-              </p>
-              <p className="text-[12px] text-[#6E7585] leading-relaxed">
-                Timeline items already support transition references in the `.bcut` schema. Interactive clip transitions will be built on top of the WebGL2 compositor in a later milestone.
-              </p>
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1.5">
+              {transitions.map((tr) => (
+                <div
+                  key={tr.id}
+                  className="p-2.5 rounded-md border border-[var(--bc-border)] bg-[var(--bc-bg-elevated)] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium">{tr.name}</span>
+                    <span className="text-[10.5px]" style={{ color: 'var(--bc-ok-text)' }}>
+                      Disponible
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--bc-text-muted)] leading-snug">
+                    {tr.description}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!selectedClipId}
+                    onClick={() =>
+                      selectedClipId && applyTransitionToClip(selectedClipId, tr.id, transitionPlacement)
+                    }
+                    className="h-6 px-2 rounded text-[11px] font-medium border border-[var(--bc-border-strong)] hover:bg-[var(--bc-bg-hover)] disabled:opacity-40"
+                  >
+                    Aplicar en {transitionPlacement === 'in' ? 'entrada' : 'salida'}
+                  </button>
+                </div>
+              ))}
             </div>
-          </div>
+          </>
         )}
 
         {activeTab === 'text' && (
           <div className="flex-1 flex flex-col">
-            <div className="px-3 py-2.5 border-b border-[#252932]">
-              <h2 className="font-display text-[13px] font-semibold text-[#ECEDF0]">Text</h2>
+            <div className="px-3 py-2.5 border-b border-[var(--bc-border)]">
+              <h2 className="font-display text-[13px] font-semibold">Texto y títulos</h2>
             </div>
-            <div className="p-4 space-y-2">
-              <p className="text-[12.5px] font-medium text-[#A1A7B3]">
-                Scheduled for a future release
-              </p>
-              <p className="text-[12px] text-[#6E7585] leading-relaxed">
-                The hybrid timeline and preview engine already support text layer items (`type: &quot;text&quot;`). A full typography authoring editor is not yet included in BreatheCut 0.1.
-              </p>
+            <div className="p-3 space-y-2">
+              <button
+                type="button"
+                onClick={() => addTextLayer('Título principal')}
+                className="w-full p-3 rounded-md border border-[var(--bc-border)] bg-[var(--bc-bg-elevated)] hover:border-[var(--bc-accent)] text-left transition-colors"
+              >
+                <div className="font-display text-[15px] font-semibold">Título principal</div>
+                <div className="text-[11px] text-[var(--bc-text-muted)] mt-0.5">
+                  Inserta una capa de texto editable en el cabezal
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => addTextLayer('Subtítulo')}
+                className="w-full p-3 rounded-md border border-[var(--bc-border)] bg-[var(--bc-bg-elevated)] hover:border-[var(--bc-accent)] text-left transition-colors"
+              >
+                <div className="text-[13px] font-medium">Subtítulo</div>
+                <div className="text-[11px] text-[var(--bc-text-muted)] mt-0.5">
+                  Capa ligera editable desde el inspector derecho
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'shapes' && (
+          <div className="flex-1 flex flex-col">
+            <div className="px-3 py-2.5 border-b border-[var(--bc-border)]">
+              <h2 className="font-display text-[13px] font-semibold">Elementos y formas</h2>
+            </div>
+            <div className="p-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => addShapeLayer('rectangle')}
+                className="p-3 rounded-md border border-[var(--bc-border)] bg-[var(--bc-bg-elevated)] hover:border-[var(--bc-accent)] flex flex-col items-center gap-1.5"
+              >
+                <Square className="w-5 h-5" />
+                <span className="text-[11.5px]">Rectángulo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => addShapeLayer('rounded-rect')}
+                className="p-3 rounded-md border border-[var(--bc-border)] bg-[var(--bc-bg-elevated)] hover:border-[var(--bc-accent)] flex flex-col items-center gap-1.5"
+              >
+                <Square className="w-5 h-5 rounded" />
+                <span className="text-[11.5px]">Tarjeta</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => addShapeLayer('ellipse')}
+                className="p-3 rounded-md border border-[var(--bc-border)] bg-[var(--bc-bg-elevated)] hover:border-[var(--bc-accent)] flex flex-col items-center gap-1.5"
+              >
+                <Circle className="w-5 h-5" />
+                <span className="text-[11.5px]">Elipse</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => addShapeLayer('line')}
+                className="p-3 rounded-md border border-[var(--bc-border)] bg-[var(--bc-bg-elevated)] hover:border-[var(--bc-accent)] flex flex-col items-center gap-1.5"
+              >
+                <Minus className="w-5 h-5" />
+                <span className="text-[11.5px]">Línea</span>
+              </button>
             </div>
           </div>
         )}
