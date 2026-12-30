@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
+import { app, dialog, ipcMain, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { IPC_CHANNELS, assertNonEmptyString, assertProjectJson } from './channels';
 
 const RECOVERY_DIR = () => path.join(app.getPath('userData'), 'recovery');
@@ -22,9 +22,9 @@ async function writeFileAtomic(targetPath: string, content: string): Promise<voi
 export function registerProjectHandlers(getMainWindow: () => BrowserWindow | null): void {
   ipcMain.handle(IPC_CHANNELS.PROJECT_OPEN_DIALOG, async () => {
     const win = getMainWindow();
-    const options = {
+    const options: OpenDialogOptions = {
       title: 'Open BreatheCut Project',
-      properties: ['openFile'] as const,
+      properties: ['openFile'],
       filters: [{ name: 'BreatheCut Project', extensions: ['bcut'] }],
     };
     const result = win
@@ -73,7 +73,7 @@ export function registerProjectHandlers(getMainWindow: () => BrowserWindow | nul
         : `${safeName}.bcut`;
 
       const win = getMainWindow();
-      const options = {
+      const options: SaveDialogOptions = {
         title: 'Save BreatheCut Project',
         defaultPath,
         filters: [{ name: 'BreatheCut Project', extensions: ['bcut'] }],
