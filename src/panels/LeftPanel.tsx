@@ -111,7 +111,7 @@ export function LeftPanel() {
       {/* Compact navigation rail */}
       <nav
         aria-label="Herramientas"
-        className="w-[62px] shrink-0 flex flex-col items-center gap-1 py-2 bg-[var(--bc-bg-rail)] border-r border-[var(--bc-border)]"
+        className="w-[68px] shrink-0 flex flex-col items-center gap-1.5 py-2.5 px-1.5 bg-[var(--bc-bg-rail)] border-r border-[var(--bc-border)] shadow-[inset_-1px_0_0_rgba(255,255,255,0.02)]"
       >
         {NAV_TABS.map(({ id, label, icon: Icon }) => {
           const active = activeTab === id;
@@ -120,14 +120,12 @@ export function LeftPanel() {
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
-              className={`w-[52px] py-2 rounded flex flex-col items-center gap-1 transition-colors ${
-                active
-                  ? 'bg-[var(--bc-bg-hover)] text-[var(--bc-text-primary)]'
-                  : 'text-[var(--bc-text-muted)] hover:text-[var(--bc-text-primary)] hover:bg-[var(--bc-bg-elevated)]'
-              }`}
+              aria-current={active ? 'page' : undefined}
+              title={label}
+              className="bc-family-rail-button w-[56px] min-h-[54px] py-2 flex flex-col items-center justify-center gap-1 text-[var(--bc-text-muted)] hover:text-[var(--bc-text-primary)] hover:bg-[var(--bc-bg-elevated)]"
             >
-              <Icon className="w-4 h-4" />
-              <span className="text-[10px] font-medium leading-none">{label}</span>
+              <Icon className="w-[17px] h-[17px]" strokeWidth={1.8} />
+              <span className="text-[9.5px] font-semibold leading-none">{label}</span>
             </button>
           );
         })}
