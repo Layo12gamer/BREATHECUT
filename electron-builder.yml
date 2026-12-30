@@ -20,18 +20,15 @@ files:
 asar: true
 compression: normal
 npmRebuild: false
-win:
-  target:
-    - target: nsis
-      arch: [x64]
-  icon: build/breathecut.ico
-  executableName: BreatheCut
-  artifactName: BreatheCut-Setup-${version}-${arch}.${ext}
-  publisherName: layCO Software
-  fileAssociations:
-    - ext: bcut
-      name: BreatheCut Project
-      description: BreatheCut Video Editor Project File
+target:
+  - target: nsis
+    arch: [x64]
+icon: build/breathecut.ico
+executableName: BreatheCut
+fileAssociations:
+  - ext: bcut
+    name: BreatheCut Project
+    description: BreatheCut Video Editor Project File
 nsis:
   oneClick: false
   perMachine: false
