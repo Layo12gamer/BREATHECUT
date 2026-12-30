@@ -1,38 +1,108 @@
-name: BreatheCut Windows Build
-
+name: Build and publish BreatheCut Windows installer
 on:
   push:
     branches: [main]
   workflow_dispatch:
-
 permissions:
-  contents: read
-
+  contents: write
+concurrency:
+  group: breathecut-windows-release
+  cancel-in-progress: false
 jobs:
-  build-windows:
+  build-and-release:
+    if: github.actor != 'github-actions[bot]'
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
+        with:
+          fetch-depth: 0
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-
+      - name: Select version and create release tag
+        id: version
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $tag = "v$version"
+          $existingTag = git ls-remote --tags origin "refs/tags/$tag"
+          if ($existingTag) {
+            $parts = $version.Split('.')
+            $parts[2] = ([int]$parts[2] + 1).ToString()
+            $nextVersion = $parts -join '.'
+            node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version='$nextVersion'; fs.writeFileSync('package.json', JSON.stringify(p,null,2)+'\n');"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json
+            git commit -m "chore(release): v$nextVersion"
+            git push origin HEAD:main
+            $version = $nextVersion
+            $tag = "v$version"
+          }
+          git tag $tag
+          git push origin $tag
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "RELEASE_COMMIT=$(git rev-parse HEAD)" >> $env:GITHUB_ENV
       - name: Install dependencies
         run: bun install
-
       - name: Type check
         run: bun run lint
-
-      - name: Build Windows installer
-        run: bun run desktop:dist:win
-
-      - name: Upload installer artifact
+      - name: Build renderer
+        run: bun run build
+      - name: Build Electron main and preload
+        run: bun run build:electron
+      - name: Create BreatheCut Windows icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          $bmp = [System.Drawing.Bitmap]::new(256,256,[System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+          $g.Clear([System.Drawing.Color]::FromArgb(15,18,26))
+          $rect = [System.Drawing.Rectangle]::new(16,16,224,224)
+          $brush = [System.Drawing.Drawing2D.LinearGradientBrush]::new($rect,[System.Drawing.Color]::FromArgb(83,117,232),[System.Drawing.Color]::FromArgb(40,190,180),45)
+          $g.FillEllipse($brush,$rect)
+          $font = [System.Drawing.Font]::new('Segoe UI',116,[System.Drawing.FontStyle]::Bold,[System.Drawing.GraphicsUnit]::Pixel)
+          $sf = [System.Drawing.StringFormat]::new()
+          $sf.Alignment = [System.Drawing.StringAlignment]::Center
+          $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+          $g.DrawString('B',$font,[System.Drawing.Brushes]::White,[System.Drawing.RectangleF]::new(16,6,224,224),$sf)
+          $bmp.Save((Join-Path $PWD 'build/breathecut.png'),[System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose(); $brush.Dispose(); $font.Dispose(); $sf.Dispose()
+          $png = [System.IO.File]::ReadAllBytes((Join-Path $PWD 'build/breathecut.png'))
+          $stream = [System.IO.File]::Create((Join-Path $PWD 'build/breathecut.ico'))
+          $writer = [System.IO.BinaryWriter]::new($stream)
+          $writer.Write([UInt16]0); $writer.Write([UInt16]1); $writer.Write([UInt16]1)
+          $writer.Write([byte]0); $writer.Write([byte]0); $writer.Write([byte]0); $writer.Write([byte]0)
+          $writer.Write([UInt16]1); $writer.Write([UInt16]32); $writer.Write([UInt32]$png.Length); $writer.Write([UInt32]22); $writer.Write($png)
+          $writer.Dispose(); $stream.Dispose()
+      - name: Build NSIS installer
+        run: bunx electron-builder --win nsis --x64 --publish never
+      - name: Publish release and updater metadata
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = @(Get-ChildItem release -File)
+          $installer = $files | Where-Object { $_.Extension -eq '.exe' } | Select-Object -First 1
+          $metadata = $files | Where-Object { $_.Name -eq 'latest.yml' } | Select-Object -First 1
+          $blockmap = $files | Where-Object { $_.Name -like '*.exe.blockmap' } | Select-Object -First 1
+          if (-not $installer) { throw 'No se generó el instalador .exe.' }
+          if (-not $metadata) { throw 'No se generó latest.yml; el actualizador no funcionaría.' }
+          if (-not $blockmap) { throw 'No se generó el blockmap para actualizaciones diferenciales.' }
+          gh release create $env:RELEASE_TAG $installer.FullName $metadata.FullName $blockmap.FullName --title "BreatheCut $env:VERSION" --generate-notes --target $env:RELEASE_COMMIT
+      - name: Upload build artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: BreatheCut-Windows-x64
-          path: release/*.exe
-          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+          if-no-files-found: ignore
           retention-days: 14

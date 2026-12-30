@@ -1,52 +1,52 @@
-appId: com.breathecut.desktop
+appId: com.layco.breathecut
 productName: BreatheCut
-copyright: Copyright © 2026 BreatheCut Contributors
-
+copyright: Copyright © 2026 layCO Software
+artifactName: BreatheCut-Setup-${version}-${arch}.${ext}
 directories:
   output: release
   buildResources: build
-
 files:
   - dist/**/*
   - dist-electron/**/*
   - package.json
+  - "!**/*.map"
   - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
   - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
   - "!**/node_modules/*.d.ts"
   - "!**/node_modules/.bin"
-  - "!**/*.{iml,o,h,orig,pyc,pyo,rbc,swp,csproj,sln,xproj}"
-  - "!**/*.map"
   - "!src/**"
   - "!electron/**"
   - "!scripts/**"
-
-extraMetadata:
-  main: dist-electron/main/index.js
-
 asar: true
-
+compression: normal
+npmRebuild: false
 win:
   target:
     - target: nsis
-      arch:
-        - x64
-  artifactName: "${productName}-${version}-win-x64.${ext}"
+      arch: [x64]
+  icon: build/breathecut.ico
   executableName: BreatheCut
+  artifactName: BreatheCut-Setup-${version}-${arch}.${ext}
+  publisherName: ["layCO Software"]
   fileAssociations:
     - ext: bcut
       name: BreatheCut Project
       description: BreatheCut Video Editor Project File
       role: Editor
-
 nsis:
   oneClick: false
   perMachine: false
+  allowElevation: true
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
+  runAfterFinish: true
+  differentialPackage: true
   shortcutName: BreatheCut
   deleteAppDataOnUninstall: false
-
-# FFmpeg licensing note:
-# Do NOT blindly bundle GPL FFmpeg builds in extraResources.
-# See build/README.md for LGPL/external-binary integration guidance.
+  uninstallDisplayName: BreatheCut by layCO Software
+publish:
+  provider: github
+  owner: Layo12gamer
+  repo: BREATHECUT
+  releaseType: release
