@@ -59,11 +59,11 @@ export function analyzeProjectMetrics(project: BreatheCutProject): BudgetMetrics
   let totalTransitions = 0;
 
   for (const item of project.timeline.items) {
-    if (item.type === 'video') videoClips += 1;
+    if (item.type === 'video' || item.type === 'composition') videoClips += 1;
     else if (item.type === 'audio') audioClips += 1;
-    else if (item.type === 'image') imageClips += 1;
-    else if (item.type === 'shape') shapeClips += 1;
-    else if (item.type === 'text') textClips += 1;
+    else if (item.type === 'image' || item.type === 'background') imageClips += 1;
+    else if (item.type === 'shape' || item.type === 'visualizer' || item.type === 'particle' || item.type === 'adjustment' || item.type === 'camera') shapeClips += 1;
+    else if (item.type === 'text' || item.type === 'caption') textClips += 1;
 
     for (const fx of item.effects) {
       if (!fx.enabled) continue;

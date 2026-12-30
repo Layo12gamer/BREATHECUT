@@ -66,6 +66,22 @@ export class CommandStack<T> {
     return this.future.length > 0 ? this.future[this.future.length - 1].label : null;
   }
 
+  listHistory(limit = 20): {
+    past: ReadonlyArray<{ label: string; timestamp: number }>;
+    future: ReadonlyArray<{ label: string; timestamp: number }>;
+  } {
+    return {
+      past: this.past
+        .slice(-limit)
+        .reverse()
+        .map((e) => ({ label: e.label, timestamp: e.timestamp })),
+      future: this.future
+        .slice(-limit)
+        .reverse()
+        .map((e) => ({ label: e.label, timestamp: e.timestamp })),
+    };
+  }
+
   clear(): void {
     this.past = [];
     this.future = [];

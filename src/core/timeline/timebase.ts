@@ -1,5 +1,7 @@
 import { TICKS_PER_SECOND, type FrameIndex, type FrameRate, type Tick } from '../../types/time';
 
+export { TICKS_PER_SECOND };
+
 /**
  * Exact integer tick <-> frame <-> timecode conversion utilities.
  * Editing operations MUST operate on integer Ticks, never raw floating-point seconds.

@@ -1,10 +1,22 @@
 import type { MediaReference } from '../../types/media';
+import type { ProjectBackgroundConfig } from '../../types/project';
 import type { FrameRate, Tick } from '../../types/time';
 import { TICKS_PER_SECOND } from '../../types/time';
 import type {
+  AdjustmentTimelineItem,
   AudioTimelineItem,
+  BackgroundTimelineItem,
+  CameraTimelineItem,
+  CaptionSegment,
+  CaptionTimelineItem,
+  ChartDatum,
+  ChartKind,
+  ChartTimelineItem,
+  CompositionTimelineItem,
   EffectInstance,
   ImageTimelineItem,
+  ParticlePreset,
+  ParticleTimelineItem,
   ShapeKind,
   ShapeTimelineItem,
   TextTimelineItem,
@@ -15,8 +27,11 @@ import type {
   TrackKind,
   TransitionRef,
   VideoTimelineItem,
+  VisualizerStyle,
+  VisualizerTimelineItem,
 } from '../../types/timeline';
 import { createId } from '../../utils/id';
+import { DEFAULT_PROJECT_BACKGROUND, describeProjectBackground } from '../project/backgrounds';
 import { DEFAULT_TRACK_COLOR } from '../project/defaults';
 import { frameToTicks, snapTicksToFrame } from './timebase';
 
@@ -30,7 +45,12 @@ const TRACK_PREFIX: Record<TrackKind, string> = {
   image: 'IMG',
   text: 'T',
   shape: 'F',
+  chart: 'GR',
+  caption: 'SUB',
   layer: 'L',
+  adjustment: 'AJ',
+  particle: 'PT',
+  camera: 'CAM',
   composition: 'C',
 };
 
@@ -54,6 +74,20 @@ export function createTrack(
     parentTrackId: options?.parentTrackId ?? null,
     category: kind === 'audio' ? (options?.category ?? 'General') : undefined,
     collapsed: false,
+  };
+}
+
+export function addTimelineTrack(
+  timeline: TimelineState,
+  kind: TrackKind,
+  customName?: string
+): TimelineState {
+  const newTrack = createTrack(timeline.tracks, kind, { customName });
+  const nextTracks =
+    kind === 'audio' ? [...timeline.tracks, newTrack] : [newTrack, ...timeline.tracks];
+  return {
+    ...timeline,
+    tracks: nextTracks.map((t, index) => ({ ...t, order: index })),
   };
 }
 
@@ -152,21 +186,59 @@ export function createClipFromMedia(params: {
   return { ...base, type: 'video' };
 }
 
+export function createAudioClip(params: {
+  media: MediaReference;
+  trackId: string;
+  startTicks: Tick;
+  layerOrder: number;
+  frameRate: FrameRate;
+}): AudioTimelineItem {
+  const clip = createClipFromMedia(params);
+  return { ...clip, type: 'audio', audio: { ...clip.audio, muted: false } };
+}
+
+export function createImageClip(params: {
+  media: MediaReference;
+  trackId: string;
+  startTicks: Tick;
+  layerOrder: number;
+  frameRate: FrameRate;
+  durationTicks?: Tick;
+}): ImageTimelineItem {
+  const clip = createClipFromMedia(params);
+  const dur = params.durationTicks && params.durationTicks > 0 ? params.durationTicks : clip.durationTicks;
+  return { ...clip, type: 'image', durationTicks: dur, sourceOutTicks: dur };
+}
+
+export function createVideoClip(params: {
+  media: MediaReference;
+  trackId: string;
+  startTicks: Tick;
+  layerOrder: number;
+  frameRate: FrameRate;
+}): VideoTimelineItem {
+  const clip = createClipFromMedia(params);
+  return { ...clip, type: 'video' };
+}
+
 export function createTextLayerClip(params: {
   trackId: string;
   startTicks: Tick;
   layerOrder: number;
   frameRate: FrameRate;
   textContent?: string;
+  text?: string;
+  color?: string;
   durationSec?: number;
 }): TextTimelineItem {
   const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
   const durationTicks = Math.round((params.durationSec ?? 4) * TICKS_PER_SECOND);
+  const resolvedText = params.textContent ?? params.text ?? 'Nuevo título';
   return {
     id: createId('clip'),
     type: 'text',
     trackId: params.trackId,
-    name: params.textContent?.slice(0, 28) || 'Título',
+    name: resolvedText.slice(0, 28) || 'Título',
     sourceMediaId: null,
     startTicks,
     sourceInTicks: 0,
@@ -191,10 +263,10 @@ export function createTextLayerClip(params: {
     effects: [],
     transitions: [],
     animations: [],
-    textContent: params.textContent ?? 'Nuevo título',
+    textContent: resolvedText,
     fontFamily: 'Manrope',
     fontSizePx: 84,
-    fillColor: '#FFFFFF',
+    fillColor: params.color ?? '#FFFFFF',
     backgroundColor: '',
     align: 'center',
   };
@@ -245,8 +317,434 @@ export function createShapeLayerClip(params: {
     heightPx: params.shapeKind === 'line' ? 8 : 200,
     fillColor: '#3B82F6',
     strokeColor: '#FFFFFF',
-    strokeWidthPx: 0,
+    strokeWidthPx: params.shapeKind === 'arrow' ? 8 : 0,
     cornerRadiusPx: params.shapeKind === 'rounded-rect' ? 28 : 0,
+    polygonSides: params.shapeKind === 'polygon' ? 6 : params.shapeKind === 'star' ? 5 : 3,
+    arrowHeadSize: 36,
+    customPoints:
+      params.shapeKind === 'custom-path'
+        ? [
+            [-0.4, -0.2],
+            [0.0, -0.45],
+            [0.42, -0.15],
+            [0.25, 0.4],
+            [-0.3, 0.35],
+          ]
+        : undefined,
+  };
+}
+
+export function createChartLayerClip(params: {
+  trackId: string;
+  startTicks: Tick;
+  layerOrder: number;
+  frameRate: FrameRate;
+  chartKind: ChartKind;
+  title?: string;
+  data?: ReadonlyArray<ChartDatum>;
+}): ChartTimelineItem {
+  const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
+  const durationTicks = DEFAULT_IMAGE_DURATION_TICKS;
+  const defaultData: ChartDatum[] = [
+    { id: createId('cd'), label: 'Ene', value: 42, comparisonValue: 30, color: '#6D28D9' },
+    { id: createId('cd'), label: 'Feb', value: 68, comparisonValue: 52, color: '#3B82F6' },
+    { id: createId('cd'), label: 'Mar', value: 84, comparisonValue: 61, color: '#14B8A6' },
+    { id: createId('cd'), label: 'Abr', value: 95, comparisonValue: 74, color: '#F59E0B' },
+  ];
+  const labels: Record<ChartKind, string> = {
+    bar: 'Gráfica de barras',
+    line: 'Gráfica de líneas',
+    area: 'Gráfica de área',
+    pie: 'Gráfica circular',
+    donut: 'Gráfica de anillo',
+    'progress-bar': 'Barra de progreso',
+    gauge: 'Medidor',
+    'progress-ring': 'Rueda de progreso',
+    counter: 'Contador animado',
+    comparison: 'Comparativa',
+  };
+  return {
+    id: createId('clip'),
+    type: 'chart',
+    trackId: params.trackId,
+    name: params.title ?? labels[params.chartKind],
+    sourceMediaId: null,
+    startTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotationDeg: 0, anchorX: 0.5, anchorY: 0.5 },
+    opacity: 1,
+    layerOrder: params.layerOrder,
+    audio: { gainDb: 0, pan: 0, muted: true },
+    effects: [],
+    transitions: [],
+    masks: [],
+    animations: [],
+    chartKind: params.chartKind,
+    title: params.title ?? labels[params.chartKind],
+    subtitle: 'Datos editables',
+    data: params.data ? params.data.map((d) => ({ ...d })) : defaultData,
+    widthPx: params.chartKind === 'counter' ? 460 : 780,
+    heightPx: params.chartKind === 'progress-bar' ? 160 : params.chartKind === 'counter' ? 220 : 440,
+    fontFamily: 'Manrope',
+    fontSizePx: 22,
+    textColor: '#F8FAFC',
+    backgroundColor: 'rgba(15, 16, 26, 0.86)',
+    accentColor: '#6D28D9',
+    showLabels: true,
+    showLegend: params.chartKind === 'pie' || params.chartKind === 'donut' || params.chartKind === 'comparison',
+    showValues: true,
+    thicknessPx: 28,
+    valuePrefix: '',
+    valueSuffix: params.chartKind.includes('progress') || params.chartKind === 'gauge' ? '%' : '',
+    animateMode: 'grow',
+    animateDurationSec: 1.4,
+  };
+}
+
+export function createCaptionLayerClip(params: {
+  trackId: string;
+  startTicks: Tick;
+  durationTicks: Tick;
+  layerOrder: number;
+  frameRate: FrameRate;
+  sourceScope: 'clip' | 'project';
+  sourceClipId?: string | null;
+  segments?: ReadonlyArray<CaptionSegment>;
+  name?: string;
+}): CaptionTimelineItem {
+  const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
+  const durationTicks = Math.max(frameToTicks(1, params.frameRate), Math.round(params.durationTicks));
+  return {
+    id: createId('clip'),
+    type: 'caption',
+    trackId: params.trackId,
+    name: params.name ?? (params.sourceScope === 'project' ? 'Subtítulos proyecto' : 'Subtítulos clip'),
+    sourceMediaId: null,
+    startTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: {
+      x: 0,
+      y: 0,
+      scaleX: 1,
+      scaleY: 1,
+      rotationDeg: 0,
+      anchorX: 0.5,
+      anchorY: 0.5,
+      flipH: false,
+      flipV: false,
+    },
+    opacity: 1,
+    layerOrder: params.layerOrder,
+    audio: { gainDb: 0, pan: 0, muted: true },
+    effects: [],
+    transitions: [],
+    animations: [],
+    sourceScope: params.sourceScope,
+    sourceClipId: params.sourceClipId ?? null,
+    segments: params.segments ?? [],
+    fontFamily: 'Manrope',
+    fontSizePx: 54,
+    fillColor: '#FFFFFF',
+    highlightColor: '#38BDF8',
+    strokeColor: '#000000',
+    strokeWidthPx: 4,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    positionYPercent: 84,
+    animationPreset: 'karaoke',
+    styleVariant: 'default',
+  };
+}
+
+export function createBackgroundLayerClip(params: {
+  trackId: string;
+  startTicks: Tick;
+  durationSec?: number;
+  layerOrder: number;
+  frameRate: FrameRate;
+  background?: ProjectBackgroundConfig;
+  name?: string;
+}): BackgroundTimelineItem {
+  const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
+  const durationTicks = Math.max(
+    frameToTicks(1, params.frameRate),
+    Math.round((params.durationSec ?? 10) * TICKS_PER_SECOND)
+  );
+  const bg = params.background ?? DEFAULT_PROJECT_BACKGROUND;
+  return {
+    id: createId('clip'),
+    type: 'background',
+    trackId: params.trackId,
+    name: params.name ?? `Fondo · ${describeProjectBackground(bg)}`,
+    sourceMediaId: null,
+    startTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: {
+      x: 0,
+      y: 0,
+      scaleX: 1,
+      scaleY: 1,
+      rotationDeg: 0,
+      anchorX: 0.5,
+      anchorY: 0.5,
+      flipH: false,
+      flipV: false,
+    },
+    opacity: 1,
+    layerOrder: params.layerOrder,
+    audio: { gainDb: 0, pan: 0, muted: true },
+    effects: [],
+    transitions: [],
+    animations: [],
+    background: { ...bg },
+    pattern: bg.pattern ?? 'none',
+    color: '#6366F1',
+  };
+}
+
+export function createVisualizerLayerClip(params: {
+  trackId: string;
+  startTicks: Tick;
+  durationSec?: number;
+  layerOrder: number;
+  frameRate: FrameRate;
+  visualizerStyle?: VisualizerStyle;
+  style?: VisualizerStyle;
+  audioMediaId?: string | null;
+  primaryColor?: string;
+  secondaryColor?: string;
+  name?: string;
+}): VisualizerTimelineItem {
+  const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
+  const durationTicks = Math.max(
+    frameToTicks(1, params.frameRate),
+    Math.round((params.durationSec ?? 10) * TICKS_PER_SECOND)
+  );
+  const style = params.visualizerStyle ?? params.style ?? 'bars';
+  return {
+    id: createId('clip'),
+    type: 'visualizer',
+    trackId: params.trackId,
+    name: params.name ?? 'Visualizador de audio',
+    sourceMediaId: null,
+    startTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: {
+      x: 0,
+      y: 0,
+      scaleX: 1,
+      scaleY: 1,
+      rotationDeg: 0,
+      anchorX: 0.5,
+      anchorY: 0.5,
+      flipH: false,
+      flipV: false,
+    },
+    opacity: 1,
+    layerOrder: params.layerOrder,
+    audio: { gainDb: 0, pan: 0, muted: true },
+    effects: [],
+    transitions: [],
+    animations: [],
+    visualizerStyle: style,
+    audioMediaId: params.audioMediaId ?? null,
+    barCount: 36,
+    primaryColor: params.primaryColor ?? '#38BDF8',
+    secondaryColor: params.secondaryColor ?? '#A855F7',
+    widthPx: style === 'circular' || style === 'pulse-rings' ? 540 : 880,
+    heightPx: style === 'circular' || style === 'pulse-rings' ? 540 : 240,
+    sensitivity: 1.15,
+    smoothing: 0.65,
+    roundCaps: true,
+    color: '#06B6D4',
+  };
+}
+
+export function createAdjustmentLayerClip(params: {
+  trackId: string;
+  startTicks: Tick;
+  durationSec?: number;
+  layerOrder: number;
+  frameRate: FrameRate;
+  name?: string;
+}): AdjustmentTimelineItem {
+  const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
+  const durationTicks = Math.max(
+    frameToTicks(1, params.frameRate),
+    Math.round((params.durationSec ?? 8) * TICKS_PER_SECOND)
+  );
+  return {
+    id: createId('clip'),
+    type: 'adjustment',
+    trackId: params.trackId,
+    name: params.name ?? 'Capa de ajuste',
+    sourceMediaId: null,
+    startTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotationDeg: 0, anchorX: 0.5, anchorY: 0.5 },
+    opacity: 1,
+    layerOrder: params.layerOrder,
+    audio: { gainDb: 0, pan: 0, muted: true },
+    effects: [],
+    transitions: [],
+    animations: [],
+    scope: 'all-below',
+    color: '#EC4899',
+  };
+}
+
+export function createParticleLayerClip(params: {
+  trackId: string;
+  startTicks: Tick;
+  durationSec?: number;
+  layerOrder: number;
+  frameRate: FrameRate;
+  preset?: ParticlePreset;
+  primaryColor?: string;
+  secondaryColor?: string;
+  name?: string;
+}): ParticleTimelineItem {
+  const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
+  const durationTicks = Math.max(
+    frameToTicks(1, params.frameRate),
+    Math.round((params.durationSec ?? 8) * TICKS_PER_SECOND)
+  );
+  const preset = params.preset ?? 'sparkles';
+  return {
+    id: createId('clip'),
+    type: 'particle',
+    trackId: params.trackId,
+    name: params.name ?? `Partículas · ${preset}`,
+    sourceMediaId: null,
+    startTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotationDeg: 0, anchorX: 0.5, anchorY: 0.5 },
+    opacity: 1,
+    layerOrder: params.layerOrder,
+    audio: { gainDb: 0, pan: 0, muted: true },
+    effects: [],
+    transitions: [],
+    animations: [],
+    preset,
+    count: preset === 'rain' || preset === 'snow' ? 120 : 64,
+    speed: preset === 'rain' ? 520 : preset === 'snow' ? 140 : 180,
+    directionDeg: preset === 'rain' || preset === 'snow' ? 90 : -90,
+    spreadDeg: preset === 'rain' ? 12 : 70,
+    sizePx: preset === 'bubbles' ? 18 : 8,
+    sizeVariation: 0.5,
+    gravity: preset === 'confetti' || preset === 'sparks' ? 180 : 0,
+    primaryColor: params.primaryColor ?? (preset === 'sparks' ? '#FBBF24' : '#FFFFFF'),
+    secondaryColor: params.secondaryColor ?? (preset === 'confetti' ? '#EC4899' : '#38BDF8'),
+    emitterShape: preset === 'rain' || preset === 'snow' ? 'line' : 'box',
+    emitterWidth: 1,
+    emitterHeight: 1,
+    customImageMediaId: null,
+    seed: Math.floor(Math.random() * 9999) + 1,
+    color: '#F59E0B',
+  };
+}
+
+export function createCameraLayerClip(params: {
+  trackId: string;
+  startTicks: Tick;
+  durationSec?: number;
+  layerOrder: number;
+  frameRate: FrameRate;
+  name?: string;
+}): CameraTimelineItem {
+  const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
+  const durationTicks = Math.max(
+    frameToTicks(1, params.frameRate),
+    Math.round((params.durationSec ?? 8) * TICKS_PER_SECOND)
+  );
+  return {
+    id: createId('clip'),
+    type: 'camera',
+    trackId: params.trackId,
+    name: params.name ?? 'Cámara virtual',
+    sourceMediaId: null,
+    startTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotationDeg: 0, anchorX: 0.5, anchorY: 0.5 },
+    opacity: 1,
+    layerOrder: params.layerOrder,
+    audio: { gainDb: 0, pan: 0, muted: true },
+    effects: [],
+    transitions: [],
+    animations: [],
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    rotationDeg: 0,
+    focalLengthMm: 35,
+    dofBlurPx: 0,
+    shakePreset: 'none',
+    shakeIntensity: 0.4,
+    shakeFrequency: 4,
+    lensDistortion: 0,
+    color: '#22D3EE',
+  };
+}
+
+export function createCompositionLayerClip(params: {
+  trackId: string;
+  startTicks: Tick;
+  durationTicks: Tick;
+  layerOrder: number;
+  frameRate: FrameRate;
+  nestedTimelineId: string;
+  name: string;
+}): CompositionTimelineItem {
+  const startTicks = Math.max(0, snapTicksToFrame(params.startTicks, params.frameRate));
+  const durationTicks = Math.max(frameToTicks(1, params.frameRate), Math.round(params.durationTicks));
+  return {
+    id: createId('clip'),
+    type: 'composition',
+    trackId: params.trackId,
+    name: params.name,
+    sourceMediaId: null,
+    startTicks,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotationDeg: 0, anchorX: 0.5, anchorY: 0.5 },
+    opacity: 1,
+    layerOrder: params.layerOrder,
+    audio: { gainDb: 0, pan: 0, muted: false },
+    effects: [],
+    transitions: [],
+    animations: [],
+    nestedTimelineId: params.nestedTimelineId,
+    color: '#14B8A6',
   };
 }
 
@@ -294,7 +792,18 @@ export function trimTimelineItemLeft(
     ? snapTicksToFrame(rawNewStartTicks, frameRate)
     : Math.round(rawNewStartTicks);
 
-  const isProcedural = item.type === 'image' || item.type === 'text' || item.type === 'shape';
+  const isProcedural =
+    item.type === 'image' ||
+    item.type === 'text' ||
+    item.type === 'shape' ||
+    item.type === 'chart' ||
+    item.type === 'caption' ||
+    item.type === 'background' ||
+    item.type === 'visualizer' ||
+    item.type === 'adjustment' ||
+    item.type === 'particle' ||
+    item.type === 'camera' ||
+    item.type === 'composition';
   const clipEnd = item.startTicks + item.durationTicks;
   const minAllowedStart = isProcedural ? 0 : Math.max(0, item.startTicks - item.sourceInTicks);
   const maxAllowedStart = clipEnd - minDuration;
@@ -333,7 +842,18 @@ export function trimTimelineItemRight(
     ? snapTicksToFrame(rawNewEndTicks, frameRate)
     : Math.round(rawNewEndTicks);
 
-  const isProcedural = item.type === 'image' || item.type === 'text' || item.type === 'shape';
+  const isProcedural =
+    item.type === 'image' ||
+    item.type === 'text' ||
+    item.type === 'shape' ||
+    item.type === 'chart' ||
+    item.type === 'caption' ||
+    item.type === 'background' ||
+    item.type === 'visualizer' ||
+    item.type === 'adjustment' ||
+    item.type === 'particle' ||
+    item.type === 'camera' ||
+    item.type === 'composition';
   let maxEnd = Number.MAX_SAFE_INTEGER;
   if (!isProcedural && sourceMaxDurationTicks !== null && sourceMaxDurationTicks > 0) {
     maxEnd = item.startTicks + (sourceMaxDurationTicks - item.sourceInTicks);
@@ -375,7 +895,18 @@ export function splitTimelineItemAtTick(
     return timeline;
   }
 
-  const isProcedural = item.type === 'image' || item.type === 'text' || item.type === 'shape';
+  const isProcedural =
+    item.type === 'image' ||
+    item.type === 'text' ||
+    item.type === 'shape' ||
+    item.type === 'chart' ||
+    item.type === 'caption' ||
+    item.type === 'background' ||
+    item.type === 'visualizer' ||
+    item.type === 'adjustment' ||
+    item.type === 'particle' ||
+    item.type === 'camera' ||
+    item.type === 'composition';
   const firstDuration = snapped - item.startTicks;
   const secondDuration = clipEnd - snapped;
 
@@ -408,13 +939,65 @@ export function splitTimelineItemAtTick(
 }
 
 export function cloneTimelineItem(item: TimelineItem, startTicks: Tick, sectionId?: string | null): TimelineItem {
-  return {
+  const baseClone: TimelineItem = {
     ...item,
     id: createId('clip'),
     startTicks,
     sectionId: sectionId ?? null,
-    transform: { ...item.transform },
-    audio: { ...item.audio },
+    transform: {
+      ...item.transform,
+      crop: item.transform.crop
+        ? {
+            ...item.transform.crop,
+            lassoPoints: item.transform.crop.lassoPoints
+              ? item.transform.crop.lassoPoints.map((pt) => [pt[0], pt[1]] as const)
+              : undefined,
+          }
+        : undefined,
+      cornerPin: item.transform.cornerPin
+        ? {
+            tl: [...item.transform.cornerPin.tl] as const,
+            tr: [...item.transform.cornerPin.tr] as const,
+            br: [...item.transform.cornerPin.br] as const,
+            bl: [...item.transform.cornerPin.bl] as const,
+          }
+        : undefined,
+    },
+    masks: item.masks
+      ? item.masks.map((m) => ({
+          ...m,
+          id: createId('msk'),
+          points: m.points ? m.points.map((pt) => [pt[0], pt[1]] as const) : undefined,
+        }))
+      : undefined,
+    audio: {
+      ...item.audio,
+      eqBands: item.audio.eqBands ? [...item.audio.eqBands] : undefined,
+    },
+    motionAnimations: item.motionAnimations
+      ? {
+          in: item.motionAnimations.in ? { ...item.motionAnimations.in } : undefined,
+          out: item.motionAnimations.out ? { ...item.motionAnimations.out } : undefined,
+          loop: item.motionAnimations.loop ? { ...item.motionAnimations.loop } : undefined,
+        }
+      : undefined,
+    panZoom: item.panZoom ? { ...item.panZoom } : undefined,
+    plugins: item.plugins
+      ? item.plugins.map((pl) => ({ ...pl, id: createId('plg'), parameters: { ...pl.parameters } }))
+      : undefined,
+    audioReactive: item.audioReactive
+      ? {
+          enabled: item.audioReactive.enabled,
+          bindings: item.audioReactive.bindings.map((b) => ({ ...b, id: createId('arb') })),
+        }
+      : undefined,
+    nodeGraph: item.nodeGraph
+      ? {
+          enabled: item.nodeGraph.enabled,
+          nodes: item.nodeGraph.nodes.map((n) => ({ ...n, parameters: { ...n.parameters } })),
+          edges: item.nodeGraph.edges.map((e) => ({ ...e })),
+        }
+      : undefined,
     effects: item.effects.map((fx) => ({
       ...fx,
       id: createId('fx'),
@@ -427,9 +1010,64 @@ export function cloneTimelineItem(item: TimelineItem, startTicks: Tick, sectionI
     })),
     animations: item.animations.map((track) => ({
       ...track,
-      keyframes: track.keyframes.map((kf) => ({ ...kf, id: createId('kf') })),
+      keyframes: track.keyframes.map((kf) => ({
+        ...kf,
+        id: createId('kf'),
+        bezier: kf.bezier ? ([...kf.bezier] as const) : undefined,
+      })),
     })),
   };
+  if (item.type === 'text' && baseClone.type === 'text') {
+    return {
+      ...baseClone,
+      textAnimation: item.textAnimation ? { ...item.textAnimation } : undefined,
+      textCues: item.textCues ? item.textCues.map((c) => ({ ...c, id: createId('cue') })) : undefined,
+    };
+  }
+  if (item.type === 'background' && baseClone.type === 'background') {
+    return {
+      ...baseClone,
+      background: { ...item.background },
+    };
+  }
+  if (item.type === 'shape' && baseClone.type === 'shape') {
+    return {
+      ...baseClone,
+      customPoints: item.customPoints
+        ? item.customPoints.map((pt) => [pt[0], pt[1]] as const)
+        : undefined,
+    };
+  }
+  if (item.type === 'chart' && baseClone.type === 'chart') {
+    return {
+      ...baseClone,
+      data: item.data.map((d) => ({ ...d, id: createId('cd') })),
+    };
+  }
+  if (item.type === 'caption' && baseClone.type === 'caption') {
+    return {
+      ...baseClone,
+      segments: item.segments.map((seg) => ({
+        ...seg,
+        id: createId('seg'),
+        words: seg.words.map((w) => ({ ...w, id: createId('wd') })),
+      })),
+    };
+  }
+  if (item.type === 'composition' && baseClone.type === 'composition' && item.creditsConfig) {
+    return {
+      ...baseClone,
+      creditsConfig: {
+        ...item.creditsConfig,
+        blocks: item.creditsConfig.blocks.map((blk) => ({
+          ...blk,
+          id: createId('cblk'),
+          rows: blk.rows.map((r) => ({ ...r, id: createId('crow') })),
+        })),
+      },
+    };
+  }
+  return baseClone;
 }
 
 export function duplicateTimelineItems(

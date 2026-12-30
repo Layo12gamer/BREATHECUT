@@ -2,11 +2,16 @@ import {
   BCUT_FORMAT_ID,
   BCUT_SCHEMA_VERSION,
   type BreatheCutProject,
+  type ProjectBackgroundConfig,
 } from '../../types/project';
 import type { FrameRate, Resolution } from '../../types/time';
-import type { TimelineTrack } from '../../types/timeline';
+import { TICKS_PER_SECOND } from '../../types/time';
+import type { BackgroundTimelineItem, TimelineItem, TimelineTrack } from '../../types/timeline';
 import { createId } from '../../utils/id';
+import { DEFAULT_PROJECT_BACKGROUND, describeProjectBackground } from './backgrounds';
 import { APP_VERSION, DEFAULT_FRAME_RATE, DEFAULT_RESOLUTION, DEFAULT_TRACK_COLOR } from './defaults';
+
+export type ProjectStarterTracksPreset = 'standard' | 'video-text' | 'podcast';
 
 export interface CreateProjectOptions {
   name?: string;
@@ -18,9 +23,112 @@ export interface CreateProjectOptions {
   aspectRatioLabel?: string;
   zoomPixelsPerSecond?: number;
   snappingEnabled?: boolean;
+  backgroundColor?: string;
+  background?: ProjectBackgroundConfig;
+  initialTracksPreset?: ProjectStarterTracksPreset;
 }
 
-export function createEmptyTracks(): TimelineTrack[] {
+export function createEmptyTracks(preset: ProjectStarterTracksPreset = 'standard'): TimelineTrack[] {
+  const bgTrack = (order: number): TimelineTrack => ({
+    id: createId('trk'),
+    name: 'F1 · Fondo',
+    kind: 'layer',
+    order,
+    heightPx: 44,
+    muted: false,
+    hidden: false,
+    locked: false,
+    color: DEFAULT_TRACK_COLOR.layer,
+    volume: 1,
+  });
+
+  if (preset === 'video-text') {
+    return [
+      {
+        id: createId('trk'),
+        name: 'T1 · Títulos',
+        kind: 'text',
+        order: 0,
+        heightPx: 54,
+        muted: false,
+        hidden: false,
+        locked: false,
+        color: DEFAULT_TRACK_COLOR.text,
+        volume: 1,
+      },
+      {
+        id: createId('trk'),
+        name: 'V1 · Vídeo',
+        kind: 'video',
+        order: 1,
+        heightPx: 68,
+        muted: false,
+        hidden: false,
+        locked: false,
+        color: DEFAULT_TRACK_COLOR.video,
+        volume: 1,
+      },
+      bgTrack(2),
+      {
+        id: createId('trk'),
+        name: 'A1 · Audio',
+        kind: 'audio',
+        order: 3,
+        heightPx: 54,
+        muted: false,
+        hidden: false,
+        locked: false,
+        color: DEFAULT_TRACK_COLOR.audio,
+        volume: 1,
+        category: 'General',
+      },
+    ];
+  }
+
+  if (preset === 'podcast') {
+    return [
+      {
+        id: createId('trk'),
+        name: 'V1 · Cámara',
+        kind: 'video',
+        order: 0,
+        heightPx: 60,
+        muted: false,
+        hidden: false,
+        locked: false,
+        color: DEFAULT_TRACK_COLOR.video,
+        volume: 1,
+      },
+      bgTrack(1),
+      {
+        id: createId('trk'),
+        name: 'A1 · Voz / Diálogo',
+        kind: 'audio',
+        order: 2,
+        heightPx: 58,
+        muted: false,
+        hidden: false,
+        locked: false,
+        color: DEFAULT_TRACK_COLOR.audio,
+        volume: 1,
+        category: 'Voz / Diálogo',
+      },
+      {
+        id: createId('trk'),
+        name: 'A2 · Música',
+        kind: 'audio',
+        order: 3,
+        heightPx: 52,
+        muted: false,
+        hidden: false,
+        locked: false,
+        color: '#14B8A6',
+        volume: 0.75,
+        category: 'Música',
+      },
+    ];
+  }
+
   return [
     {
       id: createId('trk'),
@@ -34,11 +142,12 @@ export function createEmptyTracks(): TimelineTrack[] {
       color: DEFAULT_TRACK_COLOR.video,
       volume: 1,
     },
+    bgTrack(1),
     {
       id: createId('trk'),
       name: 'A1',
       kind: 'audio',
-      order: 1,
+      order: 2,
       heightPx: 54,
       muted: false,
       hidden: false,
@@ -50,10 +159,62 @@ export function createEmptyTracks(): TimelineTrack[] {
   ];
 }
 
+export function createInitialBackgroundItem(
+  trackId: string,
+  background: ProjectBackgroundConfig,
+  durationSec = 15
+): BackgroundTimelineItem {
+  const durationTicks = Math.max(TICKS_PER_SECOND, Math.round(durationSec * TICKS_PER_SECOND));
+  return {
+    id: createId('clip'),
+    type: 'background',
+    trackId,
+    name: `Fondo · ${describeProjectBackground(background)}`,
+    sourceMediaId: null,
+    startTicks: 0,
+    sourceInTicks: 0,
+    sourceOutTicks: durationTicks,
+    durationTicks,
+    enabled: true,
+    locked: false,
+    transform: {
+      x: 0,
+      y: 0,
+      scaleX: 1,
+      scaleY: 1,
+      rotationDeg: 0,
+      anchorX: 0.5,
+      anchorY: 0.5,
+      flipH: false,
+      flipV: false,
+    },
+    opacity: 1,
+    layerOrder: 0,
+    audio: { gainDb: 0, pan: 0, muted: true },
+    effects: [],
+    transitions: [],
+    animations: [],
+    background: { ...background },
+    pattern: background.pattern ?? 'none',
+    color: '#6366F1',
+  };
+}
+
 export function createNewProject(options: CreateProjectOptions = {}): BreatheCutProject {
   const now = new Date().toISOString();
   const resolution = options.resolution ?? DEFAULT_RESOLUTION;
   const frameRate = options.frameRate ?? DEFAULT_FRAME_RATE;
+  const background = options.background ?? DEFAULT_PROJECT_BACKGROUND;
+  const backgroundColor =
+    options.backgroundColor ??
+    (background.kind === 'transparent' ? '#000000' : background.primaryColor || '#07080B');
+
+  const tracks = createEmptyTracks(options.initialTracksPreset);
+  const bgTrack = tracks.find((t) => t.kind === 'layer') ?? tracks[Math.max(0, tracks.length - 2)];
+  const initialItems: TimelineItem[] =
+    background.kind !== 'transparent' && bgTrack
+      ? [createInitialBackgroundItem(bgTrack.id, background, 15)]
+      : [];
 
   return {
     format: BCUT_FORMAT_ID,
@@ -75,16 +236,18 @@ export function createNewProject(options: CreateProjectOptions = {}): BreatheCut
         label: frameRate.label,
       },
       audioSampleRate: options.audioSampleRate ?? 48000,
-      backgroundColor: '#000000',
+      backgroundColor,
+      background,
       aspectRatioLabel: options.aspectRatioLabel,
     },
     media: [],
     timeline: {
       id: createId('tl'),
       name: 'Secuencia principal',
-      tracks: createEmptyTracks(),
-      items: [],
+      tracks,
+      items: initialItems,
       sections: [],
+      markers: [],
       zoomPixelsPerSecond: options.zoomPixelsPerSecond ?? 80,
       snappingEnabled: options.snappingEnabled ?? true,
     },

@@ -68,4 +68,6 @@ export interface MediaReference {
   readonly thumbnailDataUrl: string | null;
   readonly proxy: ProxyMetadata;
   readonly importedAt: string;
+  /** Optional organizational folder / collection ID. */
+  readonly folderId?: string | null;
 }

@@ -42,6 +42,9 @@ function writeRawLibrary(entries: ReadonlyArray<SavedProjectSummary>): void {
 }
 
 function pickThumbnail(project: BreatheCutProject): string | null {
+  if (project.metadata.customThumbnailDataUrl) {
+    return project.metadata.customThumbnailDataUrl;
+  }
   for (const media of project.media) {
     if (media.thumbnailDataUrl) return media.thumbnailDataUrl;
   }
