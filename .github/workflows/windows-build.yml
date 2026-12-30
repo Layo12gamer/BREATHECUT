@@ -58,21 +58,23 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Drawing
           New-Item -ItemType Directory -Force -Path build | Out-Null
-          $bmp = [System.Drawing.Bitmap]::new(256,256,[System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-          $g.Clear([System.Drawing.Color]::FromArgb(15,18,26))
-          $rect = [System.Drawing.Rectangle]::new(16,16,224,224)
-          $brush = [System.Drawing.Drawing2D.LinearGradientBrush]::new($rect,[System.Drawing.Color]::FromArgb(83,117,232),[System.Drawing.Color]::FromArgb(40,190,180),45)
-          $g.FillEllipse($brush,$rect)
-          $font = [System.Drawing.Font]::new('Segoe UI',116,[System.Drawing.FontStyle]::Bold,[System.Drawing.GraphicsUnit]::Pixel)
-          $sf = [System.Drawing.StringFormat]::new()
-          $sf.Alignment = [System.Drawing.StringAlignment]::Center
-          $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-          $g.DrawString('B',$font,[System.Drawing.Brushes]::White,[System.Drawing.RectangleF]::new(16,6,224,224),$sf)
-          $bmp.Save((Join-Path $PWD 'build/breathecut.png'),[System.Drawing.Imaging.ImageFormat]::Png)
-          $g.Dispose(); $bmp.Dispose(); $brush.Dispose(); $font.Dispose(); $sf.Dispose()
-          $png = [System.IO.File]::ReadAllBytes((Join-Path $PWD 'build/breathecut.png'))
+          $source = Join-Path $PWD 'public/assets/aistudio/image_ea126b7d.png'
+          if (-not (Test-Path $source)) { throw "No se encontró el logotipo de BreatheCut: $source" }
+          $original = [System.Drawing.Image]::FromFile($source)
+          $bitmap = [System.Drawing.Bitmap]::new(256,256,[System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::Transparent)
+          $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+          $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+          $side = [Math]::Min($original.Width,$original.Height)
+          $cropX = [int](($original.Width - $side) / 2)
+          $cropY = [int](($original.Height - $side) / 2)
+          $graphics.DrawImage($original,[System.Drawing.Rectangle]::new(0,0,256,256),$cropX,$cropY,$side,$side,[System.Drawing.GraphicsUnit]::Pixel)
+          $pngPath = Join-Path $PWD 'build/breathecut.png'
+          $bitmap.Save($pngPath,[System.Drawing.Imaging.ImageFormat]::Png)
+          $graphics.Dispose(); $bitmap.Dispose(); $original.Dispose()
+          $png = [System.IO.File]::ReadAllBytes($pngPath)
           $stream = [System.IO.File]::Create((Join-Path $PWD 'build/breathecut.ico'))
           $writer = [System.IO.BinaryWriter]::new($stream)
           $writer.Write([UInt16]0); $writer.Write([UInt16]1); $writer.Write([UInt16]1)
