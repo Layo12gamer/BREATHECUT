@@ -1,0 +1,6 @@
+{
+  "name": "BreatheCut",
+  "description": "Standalone desktop video editor foundation with linked media management, hybrid multitrack timeline, integer timebase, and modular preview engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
