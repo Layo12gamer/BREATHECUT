@@ -1,5 +1,5 @@
 import { ACCEPT_ATTRIBUTE } from '../core/media/formats';
-import type { BreatheCutDesktopAPI, PickedMediaFile } from '../types/ipc';
+import type { AppMenuAction, BreatheCutDesktopAPI, PickedMediaFile } from '../types/ipc';
 
 const BROWSER_RECOVERY_KEY = 'breathecut:recovery:draft';
 const BROWSER_RECOVERY_META_KEY = 'breathecut:recovery:meta';
@@ -93,10 +93,13 @@ const browserAdapter: BreatheCutDesktopAPI = {
   app: {
     getInfo: async () => ({
       name: 'BreatheCut',
-      version: '0.1.0',
+      version: '1.0.0',
       platform: navigator.platform || 'browser',
       arch: 'web',
     }),
+    // Native application menus do not exist in browser preview mode.
+    // Keep the bridge contract complete with a safe no-op subscription.
+    onMenuAction: (_listener: (action: AppMenuAction) => void) => () => undefined,
   },
 
   project: {
