@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { dialog, ipcMain, type BrowserWindow } from 'electron';
+import { dialog, ipcMain, type BrowserWindow, type OpenDialogOptions } from 'electron';
 import { IPC_CHANNELS, assertNonEmptyString, assertStringArray } from './channels';
 
 export const MEDIA_EXTENSIONS = {
@@ -72,11 +72,11 @@ async function inspectPath(filePath: string) {
 export function registerMediaHandlers(getMainWindow: () => BrowserWindow | null): void {
   ipcMain.handle(IPC_CHANNELS.MEDIA_PICK_FILES, async () => {
     const win = getMainWindow();
-    const options = {
+    const options: OpenDialogOptions = {
       title: 'Import Linked Media',
-      properties: ['openFile', 'multiSelections'] as const,
+      properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Supported Media', extensions: ALL_MEDIA_EXTENSIONS },
+        { name: 'Supported Media', extensions: [...ALL_MEDIA_EXTENSIONS] },
         { name: 'Video', extensions: [...MEDIA_EXTENSIONS.video] },
         { name: 'Audio', extensions: [...MEDIA_EXTENSIONS.audio] },
         { name: 'Images', extensions: [...MEDIA_EXTENSIONS.image] },
@@ -111,10 +111,10 @@ export function registerMediaHandlers(getMainWindow: () => BrowserWindow | null)
   ipcMain.handle(IPC_CHANNELS.MEDIA_RELINK_DIALOG, async (_event, rawHintName: unknown) => {
     const hintName = typeof rawHintName === 'string' ? rawHintName : 'media file';
     const win = getMainWindow();
-    const options = {
+    const options: OpenDialogOptions = {
       title: `Relink "${hintName}"`,
-      properties: ['openFile'] as const,
-      filters: [{ name: 'Supported Media', extensions: ALL_MEDIA_EXTENSIONS }],
+      properties: ['openFile'],
+      filters: [{ name: 'Supported Media', extensions: [...ALL_MEDIA_EXTENSIONS] }],
     };
     const result = win
       ? await dialog.showOpenDialog(win, options)
