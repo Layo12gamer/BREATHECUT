@@ -6,6 +6,7 @@ import {
   FolderInput,
   FolderOpen,
   Film,
+  History,
   Search,
   Settings,
   Trash2,
@@ -15,6 +16,7 @@ import { formatShortDuration } from '../core/timeline/timebase';
 import { useEditorStore } from '../stores/editorStore';
 import type { SavedProjectSummary } from '../services/projectLibrary';
 import { AppLogo } from './AppLogo';
+import { ChangelogModal } from './ChangelogModal';
 
 export function ProjectHub() {
   const savedProjects = useEditorStore((s) => s.savedProjects);
@@ -31,6 +33,7 @@ export function ProjectHub() {
   const deleteProjectFromLibrary = useEditorStore((s) => s.deleteProjectFromLibrary);
 
   const [query, setQuery] = useState('');
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [sortBy, setSortBy] = useState<'recent' | 'name' | 'duration'>('recent');
   const [confirmDelete, setConfirmDelete] = useState<SavedProjectSummary | null>(null);
 
@@ -76,8 +79,16 @@ export function ProjectHub() {
           </button>
           <button
             type="button"
+            onClick={() => setChangelogOpen(true)}
+            className="flex items-center gap-1.5 h-8 px-3 rounded-xl text-[12.5px] font-semibold text-[var(--bc-text-secondary)] hover:text-[var(--bc-text-primary)] hover:bg-[var(--bc-bg-hover)] transition-colors whitespace-nowrap"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Novedades</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSettingsModalOpen(true)}
-            className="flex items-center gap-1.5 h-8 px-3 rounded-md text-[12.5px] font-medium text-[var(--bc-text-secondary)] hover:text-[var(--bc-text-primary)] hover:bg-[var(--bc-bg-hover)] transition-colors whitespace-nowrap"
+            className="flex items-center gap-1.5 h-8 px-3 rounded-xl text-[12.5px] font-semibold text-[var(--bc-text-secondary)] hover:text-[var(--bc-text-primary)] hover:bg-[var(--bc-bg-hover)] transition-colors whitespace-nowrap"
           >
             <Settings className="w-3.5 h-3.5" />
             <span>Configuración</span>
@@ -313,6 +324,7 @@ export function ProjectHub() {
           </div>
         </div>
       )}
+      <ChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
     </div>
   );
 }
