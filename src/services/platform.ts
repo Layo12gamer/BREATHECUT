@@ -87,6 +87,22 @@ function triggerDownload(filename: string, content: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const browserUpdateStatus: UpdateStatus = {
+  state: 'development',
+  message: 'El actualizador está disponible en la aplicación de escritorio instalada.',
+};
+
+const browserUpdates: BreatheCutDesktopAPI['updates'] = {
+  getStatus: async () => browserUpdateStatus,
+  check: async () => browserUpdateStatus,
+  download: async () => browserUpdateStatus,
+  install: async () => ({
+    ok: false,
+    message: 'Las actualizaciones solo se instalan desde BreatheCut para Windows.',
+  }),
+  onStatus: (_listener: (status: UpdateStatus) => void) => () => undefined,
+};
+
 const browserAdapter: BreatheCutDesktopAPI = {
   runtime: 'browser',
 
@@ -249,21 +265,7 @@ const browserAdapter: BreatheCutDesktopAPI = {
 };
 
 
-const browserUpdateStatus: UpdateStatus = {
-  state: 'development',
-  message: 'El actualizador está disponible en la aplicación de escritorio instalada.',
-};
 
-const browserUpdates: BreatheCutDesktopAPI['updates'] = {
-  getStatus: async () => browserUpdateStatus,
-  check: async () => browserUpdateStatus,
-  download: async () => browserUpdateStatus,
-  install: async () => ({
-    ok: false,
-    message: 'Las actualizaciones solo se instalan desde BreatheCut para Windows.',
-  }),
-  onStatus: (_listener: (status: UpdateStatus) => void) => () => undefined,
-};
 
 export function getPlatformBridge(): BreatheCutDesktopAPI {
   if (typeof window !== 'undefined' && window.breathecut) {
