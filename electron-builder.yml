@@ -27,12 +27,11 @@ win:
   icon: build/breathecut.ico
   executableName: BreatheCut
   artifactName: BreatheCut-Setup-${version}-${arch}.${ext}
-  publisherName: ["layCO Software"]
+  publisherName: layCO Software
   fileAssociations:
     - ext: bcut
       name: BreatheCut Project
       description: BreatheCut Video Editor Project File
-      role: Editor
 nsis:
   oneClick: false
   perMachine: false
