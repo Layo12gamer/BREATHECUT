@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Download,
   Home,
+  History,
   Loader2,
   Redo2,
   RefreshCw,
@@ -17,6 +18,7 @@ import {
 import { useEditorStore } from '../stores/editorStore';
 import type { UpdateStatus } from '../types/ipc';
 import { AppLogo } from './AppLogo';
+import { ChangelogModal } from './ChangelogModal';
 
 function UpdateNotice() {
   const [status, setStatus] = useState<UpdateStatus>({ state: 'idle' });
@@ -151,6 +153,7 @@ export function TopBar() {
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
   const setSelection = useEditorStore((s) => s.setSelection);
+  const [changelogOpen, setChangelogOpen] = useState(false);
 
   const saveStatusText = isSaving
     ? 'Guardando'
@@ -242,6 +245,16 @@ export function TopBar() {
 
           <button
             type="button"
+            onClick={() => setChangelogOpen(true)}
+            title="Novedades e historial de cambios"
+            className="flex items-center gap-1.5 h-7 px-2 rounded-xl text-[12px] font-semibold text-[var(--bc-text-secondary)] hover:text-[var(--bc-text-primary)] hover:bg-[var(--bc-bg-hover)] transition-colors whitespace-nowrap"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Novedades</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSettingsModalOpen(true)}
             title="Configuración y temas"
             aria-label="Configuración y temas"
@@ -284,6 +297,7 @@ export function TopBar() {
           </button>
         </div>
       </header>
+      <ChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
       <UpdateNotice />
     </>
   );
