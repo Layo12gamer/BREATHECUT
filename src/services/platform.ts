@@ -1,5 +1,5 @@
 import { ACCEPT_ATTRIBUTE } from '../core/media/formats';
-import type { AppMenuAction, BreatheCutDesktopAPI, PickedMediaFile } from '../types/ipc';
+import type { AppMenuAction, BreatheCutDesktopAPI, PickedMediaFile, UpdateStatus } from '../types/ipc';
 
 const BROWSER_RECOVERY_KEY = 'breathecut:recovery:draft';
 const BROWSER_RECOVERY_META_KEY = 'breathecut:recovery:meta';
@@ -234,6 +234,8 @@ const browserAdapter: BreatheCutDesktopAPI = {
     },
   },
 
+  updates: browserUpdates,
+
   render: {
     getBackendStatus: async () => ({
       available: false,
@@ -244,6 +246,23 @@ const browserAdapter: BreatheCutDesktopAPI = {
       exportImplemented: false,
     }),
   },
+};
+
+
+const browserUpdateStatus: UpdateStatus = {
+  state: 'development',
+  message: 'El actualizador está disponible en la aplicación de escritorio instalada.',
+};
+
+const browserUpdates: BreatheCutDesktopAPI['updates'] = {
+  getStatus: async () => browserUpdateStatus,
+  check: async () => browserUpdateStatus,
+  download: async () => browserUpdateStatus,
+  install: async () => ({
+    ok: false,
+    message: 'Las actualizaciones solo se instalan desde BreatheCut para Windows.',
+  }),
+  onStatus: (_listener: (status: UpdateStatus) => void) => () => undefined,
 };
 
 export function getPlatformBridge(): BreatheCutDesktopAPI {
