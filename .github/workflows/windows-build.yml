@@ -1,16 +1,13 @@
 name: BreatheCut — Windows release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: write
-
-concurrency:
-  group: breathecut-release
-  cancel-in-progress: false
 
 jobs:
   build-and-release:
