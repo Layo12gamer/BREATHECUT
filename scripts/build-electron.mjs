@@ -7,7 +7,7 @@ async function run() {
   await Promise.all([
     build({
       entryPoints: [path.join(root, 'electron/main/index.ts')],
-      outfile: path.join(root, 'dist-electron/main/index.js'),
+      outfile: path.join(root, 'dist-electron/main/index.cjs'),
       bundle: true,
       platform: 'node',
       format: 'cjs',
@@ -16,7 +16,7 @@ async function run() {
     }),
     build({
       entryPoints: [path.join(root, 'electron/preload/index.ts')],
-      outfile: path.join(root, 'dist-electron/preload/index.js'),
+      outfile: path.join(root, 'dist-electron/preload/index.cjs'),
       bundle: true,
       platform: 'node',
       format: 'cjs',
@@ -24,7 +24,7 @@ async function run() {
       external: ['electron'],
     }),
   ]);
-  console.log('Electron main and preload bundles built in dist-electron/.');
+  console.log('Electron CommonJS main and preload bundles built in dist-electron/.');
 }
 
 run().catch((err) => {
