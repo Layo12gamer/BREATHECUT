@@ -22,11 +22,14 @@ async function writeFileAtomic(targetPath: string, content: string): Promise<voi
 export function registerProjectHandlers(getMainWindow: () => BrowserWindow | null): void {
   ipcMain.handle(IPC_CHANNELS.PROJECT_OPEN_DIALOG, async () => {
     const win = getMainWindow();
-    const result = await dialog.showOpenDialog(win ?? undefined, {
+    const options = {
       title: 'Open BreatheCut Project',
-      properties: ['openFile'],
+      properties: ['openFile'] as const,
       filters: [{ name: 'BreatheCut Project', extensions: ['bcut'] }],
-    });
+    };
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
 
     if (result.canceled || result.filePaths.length === 0) {
       return { canceled: true as const };
@@ -70,11 +73,14 @@ export function registerProjectHandlers(getMainWindow: () => BrowserWindow | nul
         : `${safeName}.bcut`;
 
       const win = getMainWindow();
-      const result = await dialog.showSaveDialog(win ?? undefined, {
+      const options = {
         title: 'Save BreatheCut Project',
         defaultPath,
         filters: [{ name: 'BreatheCut Project', extensions: ['bcut'] }],
-      });
+      };
+      const result = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options);
 
       if (result.canceled || !result.filePath) {
         return { canceled: true as const };
