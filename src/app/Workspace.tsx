@@ -21,8 +21,10 @@ export function Workspace() {
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
   const saveProject = useEditorStore((s) => s.saveProject);
+  const saveProjectAs = useEditorStore((s) => s.saveProjectAs);
   const openProject = useEditorStore((s) => s.openProject);
   const setNewProjectModalOpen = useEditorStore((s) => s.setNewProjectModalOpen);
+  const importMediaFromDialog = useEditorStore((s) => s.importMediaFromDialog);
   const togglePlayPause = useEditorStore((s) => s.togglePlayPause);
   const stepPlayheadFrames = useEditorStore((s) => s.stepPlayheadFrames);
   const setPlayheadTicks = useEditorStore((s) => s.setPlayheadTicks);
@@ -32,6 +34,59 @@ export function Workspace() {
   useEffect(() => {
     void checkRecovery();
   }, [checkRecovery]);
+
+  useEffect(() => {
+    const unsubscribe = window.breathecut?.app.onMenuAction((action) => {
+      switch (action) {
+        case 'new-project':
+          setNewProjectModalOpen(true);
+          break;
+        case 'open-project':
+          void openProject();
+          break;
+        case 'save-project':
+          void saveProject();
+          break;
+        case 'save-project-as':
+          void saveProjectAs();
+          break;
+        case 'import-media':
+          void importMediaFromDialog();
+          break;
+        case 'undo':
+          undo();
+          break;
+        case 'redo':
+          redo();
+          break;
+        case 'toggle-playback':
+          togglePlayPause();
+          break;
+        case 'go-start':
+          setIsPlaying(false);
+          setPlayheadTicks(0, true);
+          break;
+        case 'go-end': {
+          setIsPlaying(false);
+          const duration = computeTimelineDurationTicks(useEditorStore.getState().project.timeline);
+          setPlayheadTicks(duration, true);
+          break;
+        }
+      }
+    });
+    return () => unsubscribe?.();
+  }, [
+    importMediaFromDialog,
+    openProject,
+    redo,
+    saveProject,
+    saveProjectAs,
+    setIsPlaying,
+    setNewProjectModalOpen,
+    setPlayheadTicks,
+    togglePlayPause,
+    undo,
+  ]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -50,6 +105,11 @@ export function Workspace() {
       if (mod && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         setNewProjectModalOpen(true);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        void importMediaFromDialog();
         return;
       }
 
@@ -89,15 +149,15 @@ export function Workspace() {
       if (e.key === 'End') {
         e.preventDefault();
         setIsPlaying(false);
-        const dur = computeTimelineDurationTicks(useEditorStore.getState().project.timeline);
-        setPlayheadTicks(dur, true);
+        const duration = computeTimelineDurationTicks(useEditorStore.getState().project.timeline);
+        setPlayheadTicks(duration, true);
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        const sel = useEditorStore.getState().selection;
-        if (sel.kind === 'clip') {
+        const selection = useEditorStore.getState().selection;
+        if (selection.kind === 'clip') {
           e.preventDefault();
-          removeClip(sel.clipId);
+          removeClip(selection.clipId);
         }
       }
     };
@@ -110,6 +170,7 @@ export function Workspace() {
     saveProject,
     openProject,
     setNewProjectModalOpen,
+    importMediaFromDialog,
     togglePlayPause,
     stepPlayheadFrames,
     setPlayheadTicks,

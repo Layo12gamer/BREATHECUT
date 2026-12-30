@@ -3,6 +3,18 @@
  * Zero Node or Electron imports leak into the renderer codebase.
  */
 
+export type AppMenuAction =
+  | 'new-project'
+  | 'open-project'
+  | 'save-project'
+  | 'save-project-as'
+  | 'import-media'
+  | 'undo'
+  | 'redo'
+  | 'toggle-playback'
+  | 'go-start'
+  | 'go-end';
+
 export interface AppRuntimeInfo {
   readonly name: string;
   readonly version: string;
@@ -19,7 +31,6 @@ export interface PickedMediaFile {
   readonly lastModifiedMs: number;
   readonly readable: boolean;
   readonly previewUrl: string | null;
-  /** Present only when imported via the browser runtime adapter. */
   readonly fileObject?: File;
 }
 
@@ -45,6 +56,7 @@ export interface BreatheCutDesktopAPI {
   readonly runtime: 'electron' | 'browser';
   readonly app: {
     getInfo(): Promise<AppRuntimeInfo>;
+    onMenuAction(listener: (action: AppMenuAction) => void): () => void;
   };
   readonly project: {
     openDialog(): Promise<

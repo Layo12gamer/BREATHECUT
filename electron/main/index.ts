@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from '../ipc/channels';
 import { isAuthorizedMediaPath, registerMediaHandlers } from '../ipc/mediaHandlers';
 import { registerProjectHandlers } from '../ipc/projectHandlers';
 import { probeFFmpegBackend } from '../native/ffmpegBackend';
+import { createApplicationMenu } from './menu';
 import { createMainWindow } from './window';
 
 protocol.registerSchemesAsPrivileged([
@@ -63,6 +64,7 @@ app.whenReady().then(() => {
   registerProjectHandlers(getMainWindow);
   registerMediaHandlers(getMainWindow);
 
+  createApplicationMenu(getMainWindow);
   mainWindow = createMainWindow();
 
   app.on('activate', () => {

@@ -10,7 +10,7 @@ export function createMainWindow(): BrowserWindow {
     title: 'BreatheCut',
     backgroundColor: '#0E0F12',
     show: false,
-    autoHideMenuBar: true,
+    autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -22,7 +22,8 @@ export function createMainWindow(): BrowserWindow {
     },
   });
 
-  // Prevent renderer from navigating away to untrusted origins.
+  win.setMenuBarVisibility(true);
+
   win.webContents.on('will-navigate', (event, targetUrl) => {
     const devOrigin = process.env.VITE_DEV_SERVER_URL ?? 'http://localhost:3000';
     if (!targetUrl.startsWith('file://') && !targetUrl.startsWith(devOrigin)) {
@@ -30,7 +31,6 @@ export function createMainWindow(): BrowserWindow {
     }
   });
 
-  // Route external links safely to OS browser instead of spawning Electron popups.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://') || url.startsWith('http://')) {
       void shell.openExternal(url);

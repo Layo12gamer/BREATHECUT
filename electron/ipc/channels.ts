@@ -6,6 +6,7 @@
 export const IPC_CHANNELS = {
   // App / environment
   APP_GET_INFO: 'breathecut:app:get-info',
+  APP_MENU_ACTION: 'breathecut:app:menu-action',
 
   // Project (.bcut) file operations
   PROJECT_OPEN_DIALOG: 'breathecut:project:open-dialog',
