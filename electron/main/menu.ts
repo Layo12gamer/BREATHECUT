@@ -32,7 +32,7 @@ export function installApplicationMenu(getWindow: () => BrowserWindow | null): v
         { type: 'separator' },
         { label: 'Import Media…', accelerator: 'CmdOrCtrl+I', click: () => send('import-media') },
         { type: 'separator' },
-        { label: 'Export Video…', enabled: false, toolTip: 'Video export will be enabled when the rendering engine is ready.' },
+        { label: 'Export Video…', enabled: false },
         { type: 'separator' },
         { role: 'quit', label: 'Quit BreatheCut' },
       ],
