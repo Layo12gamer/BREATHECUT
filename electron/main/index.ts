@@ -70,6 +70,7 @@ function registerMediaProtocol():void{
 }
 
 app.whenReady().then(()=>{
+ if(process.platform==='win32')app.setAppUserModelId('com.layco.breathecut');
  registerMediaProtocol();registerCoreHandlers();registerProjectHandlers(getMainWindow);registerMediaHandlers(getMainWindow);
  installApplicationMenu(getMainWindow);mainWindow=createMainWindow();configureAutoUpdater();
  app.on('activate',()=>{if(BrowserWindow.getAllWindows().length===0)mainWindow=createMainWindow();});

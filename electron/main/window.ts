@@ -3,12 +3,16 @@ import path from 'node:path';
 import { BrowserWindow, shell } from 'electron';
 
 function resolveWindowIcon(): string | undefined {
-  const candidates = [
-    path.join(__dirname, '../../dist/assets/aistudio/image_ea126b7d.png'),
-    path.join(__dirname, '../../public/assets/aistudio/image_ea126b7d.png'),
-    path.join(__dirname, '../../build/icon.png'),
-    path.join(__dirname, '../../build/breathecut.ico'),
-  ];
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(__dirname, '../../build/breathecut.ico'),
+        path.join(__dirname, '../../dist/assets/aistudio/image_ea126b7d.png'),
+        path.join(__dirname, '../../public/assets/aistudio/image_ea126b7d.png'),
+      ]
+    : [
+        path.join(__dirname, '../../dist/assets/aistudio/image_ea126b7d.png'),
+        path.join(__dirname, '../../public/assets/aistudio/image_ea126b7d.png'),
+      ];
   return candidates.find((p) => fs.existsSync(p));
 }
 
