@@ -5,6 +5,31 @@ type ChangelogModalProps = { open: boolean; onClose: () => void };
 
 const RELEASES = [
   {
+    version: '1.0.1',
+    title: 'Identidad visual layCO y mejoras de interfaz',
+    date: '30 dic 2026',
+    summary: 'BreatheCut adopta la experiencia visual de Print App.',
+    groups: [
+      {
+        label: 'Interfaz y navegación',
+        kind: 'improved',
+        items: [
+          'Se adapta la paleta global al lenguaje visual lavanda y violeta de Print App.',
+          'Se refina la barra lateral de herramientas con estados activos e indicador de selección.',
+          'Se actualiza la presentación y navegación lateral de Configuración.',
+        ],
+      },
+      {
+        label: 'Novedades',
+        kind: 'added',
+        items: [
+          'Se incorpora el historial de cambios con una presentación integrada en la interfaz.',
+          'El historial se puede abrir desde el menú de proyectos, el editor y Configuración.',
+        ],
+      },
+    ],
+  },
+  {
     version: '1.0.0',
     title: 'Primera versión oficial',
     date: '30 dic 2026',
