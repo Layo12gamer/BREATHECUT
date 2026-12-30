@@ -1,5 +1,11 @@
 {
-  "name":"breathecut","private":true,"version":"0.1.0","type":"module","main":"dist-electron/main/index.js",
+  "name":"breathecut",
+  "private":true,
+  "version":"0.1.0",
+  "description":"BreatheCut — professional video editor by layCO Software",
+  "author":"layCO Software",
+  "type":"module",
+  "main":"dist-electron/main/index.js",
   "scripts":{"dev":"vite --port=3000 --host=0.0.0.0","build":"vite build","build:electron":"node scripts/build-electron.mjs","electron:start":"npm run build && npm run build:electron && electron .","electron:dist:win":"npm run build && npm run build:electron && electron-builder --win nsis --x64 --publish never","desktop:start":"npm run build && npm run build:electron && electron .","desktop:dist:win":"npm run build && npm run build:electron && electron-builder --win nsis --x64 --publish never","preview":"vite preview","clean":"rm -rf dist dist-electron release","lint":"tsc --noEmit"},
   "dependencies":{"@google/genai":"^2.4.0","@tailwindcss/vite":"^4.3.3","@vitejs/plugin-react":"^6.1.1","dotenv":"^17.2.3","electron-updater":"^6.6.2","express":"^4.21.2","lucide-react":"^0.546.0","mp4box":"^2.6.0","react":"^19.0.1","react-dom":"^19.0.1","vite":"^8.3.0","zustand":"^5.1.1"},
   "devDependencies":{"@types/express":"^4.17.21","@types/node":"^22.14.0","@types/react":"^19.3.0","@types/react-dom":"^19.3.0","autoprefixer":"^10.4.21","electron":"^39.0.0","electron-builder":"^26.0.12","esbuild":"^0.25.0","tailwindcss":"^4.3.3","tsx":"^4.21.0","typescript":"^7.0.2"}
