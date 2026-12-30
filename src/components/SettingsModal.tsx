@@ -43,14 +43,14 @@ const SECTIONS: ReadonlyArray<{ id: SettingsSection; label: string; icon: typeof
 ];
 
 const THEMES: ReadonlyArray<{ id: ThemeId; label: string; swatch: string; desc: string }> = [
-  { id: 'obsidian', label: 'Grafito oscuro', swatch: '#0E0F12', desc: 'Estudio neutral por defecto.' },
+  { id: 'obsidian', label: 'Obsidian', swatch: '#0D0A14', desc: 'Estudio oscuro con acentos violetas.' },
   { id: 'slate', label: 'Pizarra fría', swatch: '#19202C', desc: 'Contraste suave azulado.' },
   { id: 'midnight', label: 'Noche profunda', swatch: '#080B10', desc: 'Máximo contraste de monitor.' },
-  { id: 'light', label: 'Claro editorial', swatch: '#F3F5F8', desc: 'Interfaz luminosa para día.' },
+  { id: 'light', label: 'Diurno', swatch: '#F3F1F8', desc: 'Superficies claras con matiz lavanda.' },
 ];
 
 const ACCENTS: ReadonlyArray<{ id: AccentId; label: string; hex: string }> = [
-  { id: 'blue', label: 'Azul', hex: '#3B82F6' },
+  { id: 'blue', label: 'Violeta', hex: '#6D28D9' },
   { id: 'teal', label: 'Verde agua', hex: '#14B8A6' },
   { id: 'indigo', label: 'Índigo', hex: '#6366F1' },
   { id: 'amber', label: 'Ámbar', hex: '#D97706' },
