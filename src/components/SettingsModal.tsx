@@ -3,6 +3,7 @@ import {
   Cpu,
   HardDrive,
   Info,
+  History,
   Palette,
   Play,
   RotateCcw,
@@ -16,6 +17,7 @@ import { useEditorStore } from '../stores/editorStore';
 import { usePreferencesStore } from '../stores/preferencesStore';
 import type { AccentId, PreviewQuality, ThemeId } from '../types/preferences';
 import { AppLogo } from './AppLogo';
+import { ChangelogModal } from './ChangelogModal';
 
 type SettingsSection =
   | 'appearance'
@@ -94,6 +96,7 @@ export function SettingsModal() {
   const resetPreferences = usePreferencesStore((s) => s.resetPreferences);
 
   const [section, setSection] = useState<SettingsSection>('appearance');
+  const [changelogOpen, setChangelogOpen] = useState(false);
 
   if (!open) return null;
 
@@ -104,8 +107,8 @@ export function SettingsModal() {
       aria-modal="true"
       aria-labelledby="settings-modal-title"
     >
-      <div className="w-full max-w-4xl h-[620px] max-h-[88vh] flex flex-col rounded-lg border border-[var(--bc-border-strong)] bg-[var(--bc-bg-panel)] shadow-2xl overflow-hidden">
-        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-[var(--bc-border)]">
+      <div className="w-full max-w-5xl h-[680px] max-h-[90vh] flex flex-col rounded-2xl border border-[var(--bc-border-strong)] bg-[var(--bc-bg-panel)] shadow-2xl overflow-hidden">
+        <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-[var(--bc-border)] bg-[var(--bc-bg-panel)]">
           <div className="flex items-center gap-2.5">
             <AppLogo size={22} />
             <h2 id="settings-modal-title" className="font-display text-[15px] font-semibold">
@@ -123,16 +126,16 @@ export function SettingsModal() {
         </div>
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          <nav className="w-52 shrink-0 bg-[var(--bc-bg-rail)] border-r border-[var(--bc-border)] p-2 overflow-y-auto space-y-0.5">
+          <nav className="w-60 shrink-0 bg-[var(--bc-bg-rail)] border-r border-[var(--bc-border)] p-3 overflow-y-auto space-y-1.5">
             {SECTIONS.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setSection(id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-[12.5px] font-medium transition-colors text-left ${
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[12.5px] font-semibold transition-colors text-left border ${
                   section === id
-                    ? 'bg-[var(--bc-bg-hover)] text-[var(--bc-text-primary)]'
-                    : 'text-[var(--bc-text-secondary)] hover:bg-[var(--bc-bg-elevated)]'
+                    ? 'bg-[var(--bc-accent-soft)] text-[var(--bc-text-primary)] border-[var(--bc-accent)]/30 shadow-sm'
+                    : 'border-transparent text-[var(--bc-text-secondary)] hover:bg-[var(--bc-bg-elevated)] hover:border-[var(--bc-border)]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -141,7 +144,7 @@ export function SettingsModal() {
             ))}
           </nav>
 
-          <div className="flex-1 min-w-0 overflow-y-auto p-6 space-y-5">
+          <div className="flex-1 min-w-0 overflow-y-auto p-7 space-y-5">
             {section === 'appearance' && (
               <>
                 <div className="space-y-2.5">
@@ -419,19 +422,30 @@ export function SettingsModal() {
                 <p className="text-[12px] text-[var(--bc-text-muted)] leading-relaxed">
                   Editor de vídeo de escritorio compatible con Windows 10/11 x64 y arquitectura Electron segura (contextIsolation habilitado, sin acceso directo de Node.js en el renderizador).
                 </p>
-                <button
-                  type="button"
-                  onClick={resetPreferences}
-                  className="flex items-center gap-1.5 h-8 px-3 rounded border border-[var(--bc-border-strong)] bg-[var(--bc-bg-elevated)] hover:bg-[var(--bc-bg-hover)] text-[12px] font-medium"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Restablecer preferencias</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={resetPreferences}
+                    className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-[var(--bc-border-strong)] bg-[var(--bc-bg-elevated)] hover:bg-[var(--bc-bg-hover)] text-[12px] font-semibold"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restablecer preferencias</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChangelogOpen(true)}
+                    className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-[var(--bc-border-strong)] bg-[var(--bc-bg-elevated)] hover:bg-[var(--bc-bg-hover)] text-[12px] font-semibold"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>Historial de cambios</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
         </div>
       </div>
+      <ChangelogModal open={changelogOpen} onClose={() => setChangelogOpen(false)} />
     </div>
   );
 }
