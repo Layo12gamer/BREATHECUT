@@ -17,6 +17,10 @@ El proyecto se desarrolla por hitos. Una función solo se anuncia como disponibl
 
 El instalador NSIS instala la aplicación, registra la extensión `.bcut` y crea accesos directos. La desinstalación no elimina los proyectos ni datos del usuario por defecto.
 
+## Versiones y publicaciones
+
+La primera versión oficial es **1.0.0**. BreatheCut utiliza versionado semántico `MAJOR.MINOR.PATCH`. Consulta [la política de versiones](docs/VERSIONING.md) y el [historial de cambios](CHANGELOG.md). Cada publicación se genera mediante GitHub Actions: el instalador solo se publica después de superar las comprobaciones y generarse correctamente los archivos requeridos.
+
 ## Actualizaciones automáticas
 Las versiones instaladas en Windows comprueban GitHub Releases poco después de iniciar y periódicamente mientras la aplicación está abierta. Cuando existe una versión estable nueva, BreatheCut la descarga en segundo plano, muestra el progreso y ofrece **Instalar y reiniciar** al terminar.
 
