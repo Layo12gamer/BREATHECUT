@@ -5,7 +5,7 @@
   "description": "BreatheCut — professional video editor by layCO Software",
   "author": "layCO Software",
   "type": "module",
-  "main": "dist-electron/main/index.js",
+  "main": "dist-electron/main/index.cjs",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
@@ -16,7 +16,7 @@
     "desktop:dist:win": "npm run build && npm run build:electron && electron-builder --win nsis --x64 --publish never",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-electron release",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
